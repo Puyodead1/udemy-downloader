@@ -1573,6 +1573,11 @@ class Udemy:
         output_path: Path,
         chapter_dir: Path,
     ):
+        # yt-dlp writes its temporary tracks in the chapter directory. Resolve
+        # all paths before changing cwd so FFmpeg does not interpret the final
+        # output path relative to that directory as well.
+        chapter_dir = Path(chapter_dir).resolve()
+        output_path = Path(output_path).resolve()
         os.chdir(chapter_dir)
 
         video_filepath_enc = lecture_id + ".encrypted.mp4"
