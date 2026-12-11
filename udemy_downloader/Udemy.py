@@ -100,6 +100,7 @@ class Udemy:
         h265_crf: int,
         h265_preset: str,
         use_nvenc: bool,
+        use_qsv: bool,
         log_level_str: str,
         id_as_course_name: bool,
         out: Union[str, None],
@@ -156,10 +157,11 @@ class Udemy:
         self.course_url = course_url
         self.info = info
         # nvenc only encodes h265 here, so asking for it implies h265
-        self.use_h265 = use_h265 or use_nvenc
+        self.use_h265 = use_h265 or use_nvenc or use_qsv
         self.h265_crf = h265_crf
         self.h265_preset = h265_preset
         self.use_nvenc = use_nvenc
+        self.use_qsv = use_qsv
         self.id_as_course_name = id_as_course_name
         self.assume_yes = assume_yes
         self.out = out
@@ -1752,6 +1754,15 @@ class Udemy:
                 "0",
                 "-preset",
                 NVENC_PRESETS[self.h265_preset],
+            ]
+        elif self.use_qsv:
+            encoder = [
+                "-c:v",
+                "hevc_qsv",
+                "-global_quality",
+                str(self.h265_crf),
+                "-preset",
+                self.h265_preset,
             ]
         else:
             encoder = ["-c:v", "libx265", "-crf", str(self.h265_crf), "-preset", self.h265_preset]
