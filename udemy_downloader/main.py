@@ -205,6 +205,12 @@ def main():
         type=chapter_filter,
         help="Download specific chapters. Use comma separated values and ranges (e.g., '1,3-5,7,9-11').",
     )
+    parser.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        help="Show what would be downloaded, renamed or written without downloading course files",
+    )
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
     args = parser.parse_args()
@@ -237,7 +243,8 @@ def main():
 
     udemy.logger.info(f"Output directory set to {udemy.download_dir}")
 
-    udemy.download_dir.mkdir(parents=True, exist_ok=True)
+    if not udemy.dry_run:
+        udemy.download_dir.mkdir(parents=True, exist_ok=True)
 
     # Get the keys
     udemy.load_keys()

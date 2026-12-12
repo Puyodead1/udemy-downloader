@@ -107,6 +107,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        dry_run: bool = False,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -164,6 +165,8 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.dry_run = dry_run
+        self.dry_run_items = []
         self.device = None
 
         # Process the chapter filter
@@ -1080,6 +1083,18 @@ class Udemy:
 
         return lecture
 
+    def _add_result(self, kind: str, chapter_title: str, lecture_title: str):
+        """Increment a summary counter and record the item name.
+
+        #351 reads the ``*_items`` lists for its detailed summary. Using
+        setdefault keeps dry-run compatible whether #351 is present or not.
+        """
+        self.summary[kind] += 1
+        item_key = "present_items" if kind == "already_present" else f"{kind}_items"
+        self.summary.setdefault(item_key, []).append(
+            f"{chapter_title}/{lecture_title}"
+        )
+
     def process_parsed_content(self):
         total_chapters = self.parsed_data.get("total_chapters")
         total_lectures = self.parsed_data.get("total_lectures")
@@ -1092,7 +1107,10 @@ class Udemy:
             else self.parsed_data.get("course_title")
         )
         course_dir = self.download_dir / sanitize_filename(course_name)
-        course_dir.mkdir(parents=True, exist_ok=True)
+        if self.dry_run:
+            self.logger.info(f"[DRY RUN] Would use course directory: {course_dir}")
+        else:
+            course_dir.mkdir(parents=True, exist_ok=True)
 
         # lecture counts plus everything that failed, reported once processing finishes
         self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
@@ -1113,7 +1131,13 @@ class Udemy:
                 continue
 
             chapter_dir = course_dir / chapter_title
-            chapter_dir.mkdir(parents=True, exist_ok=True)
+            if self.dry_run:
+                if not chapter_dir.exists():
+                    self.logger.info(
+                        f"[DRY RUN] Would create directory: {chapter_dir}"
+                    )
+            else:
+                chapter_dir.mkdir(parents=True, exist_ok=True)
 
             self.logger.info(
                 f"======= Processing chapter {chapter_index} of {total_chapters} ======="
@@ -1131,7 +1155,22 @@ class Udemy:
                         self.logger.info(
                             f"      > {clazz.capitalize()} '{lecture_title}' is already downloaded, skipping..."
                         )
-                        self.summary["already_present"] += 1
+                        self._add_result("already_present", chapter_title, lecture_title)
+                        continue
+                    if self.dry_run:
+                        self.logger.info(
+                            f"[DRY RUN] Would download {clazz}: {lecture_title}"
+                        )
+                        self.dry_run_items.append(
+                            {
+                                "type": clazz,
+                                "path": str(
+                                    chapter_dir
+                                    / sanitize_filename(lecture_title + ".html")
+                                ),
+                            }
+                        )
+                        self._add_result("downloaded", chapter_title, lecture_title)
                         continue
                     try:
                         if clazz == "quiz":
@@ -1144,7 +1183,7 @@ class Udemy:
                         self.logger.exception(f"    > Error processing {clazz}")
                         ok = False
                     if ok:
-                        self.summary["downloaded"] += 1
+                        self._add_result("downloaded", chapter_title, lecture_title)
                     else:
                         self.summary["failed"].append(f"{lecture_title} ({clazz})")
                     continue
@@ -1175,7 +1214,7 @@ class Udemy:
                             "      > Lecture '%s' is already downloaded, skipping..."
                             % lecture_title
                         )
-                        self.summary["already_present"] += 1
+                        self._add_result("already_present", chapter_title, lecture_title)
                     else:
                         # Check if the file is an html file
                         if extension == "html":
@@ -1192,21 +1231,38 @@ class Udemy:
                                 lecture_path = chapter_dir / "{}.html".format(
                                     sanitize_filename(lecture_title)
                                 )
-                                try:
-                                    with lecture_path.open(
-                                        mode="w", encoding="utf8"
-                                    ) as f:
-                                        f.write(html_content)
-                                    self.summary["downloaded"] += 1
-                                except Exception:
-                                    self.logger.exception(
-                                        "    > Failed to write html file"
+                                if self.dry_run:
+                                    self.logger.info(
+                                        f"[DRY RUN] Would write HTML lecture: {lecture_path}"
                                     )
-                                    self.summary["failed"].append(lecture_title)
+                                    self.dry_run_items.append(
+                                        {"type": "html", "path": str(lecture_path)}
+                                    )
+                                    self._add_result("downloaded", chapter_title, lecture_title)
+                                else:
+                                    try:
+                                        with lecture_path.open(
+                                            mode="w", encoding="utf8"
+                                        ) as f:
+                                            f.write(html_content)
+                                        self._add_result("downloaded", chapter_title, lecture_title)
+                                    except Exception:
+                                        self.logger.exception(
+                                            "    > Failed to write html file"
+                                        )
+                                        self.summary["failed"].append(lecture_title)
+                        elif self.dry_run:
+                            self.logger.info(
+                                f"[DRY RUN] Would download lecture: {lecture_path}"
+                            )
+                            self.dry_run_items.append(
+                                {"type": "lecture", "path": str(lecture_path)}
+                            )
+                            self._add_result("downloaded", chapter_title, lecture_title)
                         elif self.process_lecture(
                             parsed_lecture, lecture_path, chapter_dir
                         ):
-                            self.summary["downloaded"] += 1
+                            self._add_result("downloaded", chapter_title, lecture_title)
                         else:
                             self.summary["failed"].append(lecture_title)
 
@@ -1223,6 +1279,12 @@ class Udemy:
                     for subtitle in subtitles:
                         lang = subtitle.get("language")
                         if lang == self.lang or self.lang == "all":
+                            if self.dry_run:
+                                self.logger.info(
+                                    f"[DRY RUN] Would download caption: "
+                                    f"{lecture_title}_{lang}.{subtitle.get('extension')}"
+                                )
+                                continue
                             if not self.process_caption(
                                 subtitle, lecture_title, chapter_dir
                             ):
@@ -1242,6 +1304,12 @@ class Udemy:
                         asset_type = asset.get("type")
                         file_path = asset.get("filename")
                         download_url = asset.get("download_url")
+
+                        if self.dry_run:
+                            self.logger.info(
+                                f"[DRY RUN] Would process asset ({asset_type}): {file_path}"
+                            )
+                            continue
 
                         if asset_type == "article":
                             body = asset.get("body")
@@ -1329,6 +1397,8 @@ class Udemy:
 
 
         self.log_summary()
+        if self.dry_run:
+            self.logger.info("Dry run complete: no files were written.")
 
     def log_summary(self):
         failed = self.summary["failed"]
