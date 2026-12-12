@@ -5,6 +5,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -1093,6 +1094,18 @@ class Udemy:
         )
         course_dir = self.download_dir / sanitize_filename(course_name)
         course_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            free_gb = shutil.disk_usage(self.download_dir).free / (1024 ** 3)
+            if free_gb < 5:
+                self.logger.warning(
+                    f"> Low disk space: only {free_gb:.1f} GB free on the "
+                    "download drive. Downloads may fail if space runs out."
+                )
+            else:
+                self.logger.info(f"> Disk space available: {free_gb:.1f} GB")
+        except OSError as error:
+            self.logger.warning(f"> Could not check free disk space: {error}")
 
         # lecture counts plus everything that failed, reported once processing finishes
         self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
