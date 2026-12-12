@@ -270,4 +270,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[udemy-downloader] INFO: Interrupted by user, exiting.")
+        sys.exit(0)
