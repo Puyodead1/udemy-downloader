@@ -8,9 +8,12 @@ from udemy_downloader.constants import HEADERS, LOGGER_NAME, VISIT_URL
 
 logger = logging.getLogger(LOGGER_NAME)
 
+# status codes worth retrying: rate limits and transient server errors
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+
 
 class Session(object):
-    def __init__(self, headers=None):
+    def __init__(self, headers=None, timeout=120, max_retries=10):
         # impersonate a real browser's TLS fingerprint to get past Cloudflare
         self._session = requests.Session(impersonate="chrome120")
         headers = dict(HEADERS if headers is None else headers)
@@ -19,6 +22,8 @@ class Session(object):
         self._session.headers.update(headers)
         # alias the live session headers so updates are sent with requests
         self._headers = self._session.headers
+        self._timeout = timeout
+        self._max_retries = max_retries
 
     def visit(self, portal_name: str) -> bool:
         """Make a visit request to pick up the Cloudflare cookies before using the API"""
@@ -43,20 +48,52 @@ class Session(object):
         self._headers["Authorization"] = "Bearer {}".format(bearer_token)
         self._headers["X-Udemy-Authorization"] = "Bearer {}".format(bearer_token)
 
-    def _get(self, url, params=None):
-        for i in range(10):
-            # a long timeout avoids "Operation timed out after 30002 milliseconds" on slow responses
-            r = self._session.get(url, params=params, timeout=120)
-            if r.status_code not in [502, 503]:
-                if not r.ok:
-                    logger.error(f"Failed request {url}: {r.status_code} {r.reason}")
-                return r
-            logger.warning(f"{r.status_code} {r.reason}, retrying (attempt {i + 1}/10)...")
-            time.sleep(0.8)
-        return r
+    def _get(self, url, params=None, timeout=None):
+        # a long timeout avoids "Operation timed out after 30002 milliseconds" on slow responses
+        request_timeout = timeout or self._timeout
+        response = None
+        for attempt in range(1, self._max_retries + 1):
+            backoff = 1.5 * attempt
+            try:
+                response = self._session.get(
+                    url, params=params, timeout=request_timeout
+                )
+            except requests.exceptions.RequestException as error:
+                logger.warning(
+                    f"Connection error: {error}, retrying "
+                    f"(attempt {attempt}/{self._max_retries})..."
+                )
+                time.sleep(backoff)
+                continue
 
-    def _post(self, url, data, redirect=True):
-        r = self._session.post(url, data=data, allow_redirects=redirect, timeout=120)
+            if response.status_code in RETRY_STATUSES:
+                logger.warning(
+                    f"{response.status_code} {response.reason}, retrying "
+                    f"(attempt {attempt}/{self._max_retries})..."
+                )
+                time.sleep(backoff)
+                continue
+
+            if not response.ok:
+                logger.error(
+                    f"Failed request {url}: {response.status_code} {response.reason}"
+                )
+            return response
+
+        # all retries failed; return the last response if we got one, otherwise raise
+        if response is not None:
+            return response
+        raise requests.exceptions.RequestException(
+            f"Failed to fetch {url} after {self._max_retries} retries"
+        )
+
+    def _post(self, url, data, redirect=True, timeout=None):
+        r = self._session.post(
+            url,
+            data=data,
+            allow_redirects=redirect,
+            timeout=timeout or self._timeout,
+        )
         if not r.ok:
             logger.debug(f"Response body: {r.text}")
             raise Exception(f"{r.status_code} {r.reason}")
