@@ -3,8 +3,10 @@ from udemy_downloader.Session import Session
 
 
 class UdemyAuth(object):
-    def __init__(self):
-        self._session = Session(HEADERS)
+    def __init__(self, timeout=120, max_retries=10):
+        self._session = Session(
+            HEADERS, timeout=timeout, max_retries=max_retries
+        )
 
     def update_token(self, bearer_token=None):
         if bearer_token:
