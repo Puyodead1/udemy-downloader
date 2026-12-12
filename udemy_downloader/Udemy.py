@@ -266,6 +266,29 @@ class Udemy:
             self.session = self.auth._session
 
             if self.browser == "file":
+                # accept both Netscape cookies.txt and EditThisCookie's cookies.json
+                json_cookie_path = self.home_dir / "cookies.json"
+                if json_cookie_path.is_file():
+                    self.logger.info(
+                        "> Found cookies.json, converting it to Netscape format..."
+                    )
+                    try:
+                        self._convert_json_cookies(
+                            json_cookie_path, self.cookies_path
+                        )
+                    except (OSError, ValueError) as error:
+                        self.logger.error(
+                            f"> Could not read cookies.json: {error}"
+                        )
+                        sys.exit(1)
+
+                if not self.cookies_path.is_file():
+                    self.logger.error(
+                        "No cookies found. Place cookies.txt (Netscape format) or "
+                        "cookies.json (EditThisCookie export) in the project directory."
+                    )
+                    sys.exit(1)
+
                 # load netscape cookies from file
                 self.cj = MozillaCookieJar(self.cookies_path)
                 # exported cookie files mark session cookies with expiry 0, which python treats as expired,
@@ -283,6 +306,42 @@ class Udemy:
 
         # the app's basic auth header is replaced by the bearer token (X-Udemy-Authorization) or cookies
         self.session._headers.pop("authorization", None)
+
+    def _convert_json_cookies(self, json_path: Path, output_path: Path):
+        """Convert an EditThisCookie JSON export to Netscape cookies.txt format."""
+        with open(json_path, "r", encoding="utf-8") as f:
+            cookies = json.load(f)
+
+        # EditThisCookie exports are usually a list, but some extensions wrap it
+        if isinstance(cookies, dict) and "cookies" in cookies:
+            cookies = cookies["cookies"]
+        if not isinstance(cookies, list):
+            raise ValueError(
+                "cookies.json must contain an array of cookie objects"
+            )
+
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            f.write("# Auto-converted from cookies.json\n\n")
+            for cookie in cookies:
+                domain = cookie.get("domain", "")
+                include_subdomains = "TRUE" if domain.startswith(".") else "FALSE"
+                path = cookie.get("path", "/")
+                secure = "TRUE" if cookie.get("secure", False) else "FALSE"
+                expiration = str(
+                    int(cookie.get("expirationDate", time.time() + 86400 * 365))
+                )
+                name = cookie.get("name", "")
+                value = cookie.get("value", "")
+                f.write(
+                    f"{domain}\t{include_subdomains}\t{path}\t{secure}\t"
+                    f"{expiration}\t{name}\t{value}\n"
+                )
+
+        self.logger.info(
+            f"> Converted {len(cookies)} cookies from {json_path.name} to "
+            f"{output_path.name}"
+        )
 
     def get_course_info(self):
         self.logger.info("> Fetching course information, this may take a minute...")
