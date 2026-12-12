@@ -1,3 +1,4 @@
+import hashlib
 import html
 import json
 import logging
@@ -574,8 +575,14 @@ class Udemy:
         # ensure the folder exists
         temp_path.mkdir(parents=True, exist_ok=True)
 
-        # # extract the asset id from the url
-        asset_id = asset_id_re.search(url).group("id")
+        # extract the asset id from the url; some valid stream URLs use a
+        # different path shape, so fall back to a stable hash instead of
+        # crashing with AttributeError on None
+        match = asset_id_re.search(url)
+        if match:
+            asset_id = match.group("id")
+        else:
+            asset_id = hashlib.md5(url.encode("utf-8")).hexdigest()[:10]
 
         m3u8_path = Path(temp_path, f"index_{asset_id}.m3u8")
 
@@ -585,7 +592,7 @@ class Udemy:
             raw_data = r.text
 
             # write to temp file for later
-            with open(m3u8_path, "w") as f:
+            with open(m3u8_path, "w", encoding="utf-8") as f:
                 f.write(r.text)
 
             m3u8_object = m3u8.loads(raw_data)
@@ -609,7 +616,7 @@ class Udemy:
                     temp_path, f"index_{asset_id}_{width}x{height}.m3u8"
                 )
 
-                with open(playlist_path, "w") as f:
+                with open(playlist_path, "w", encoding="utf-8") as f:
                     r = self.session._get(pl.uri)
                     r.raise_for_status()
                     f.write(r.text)
