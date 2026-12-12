@@ -199,13 +199,23 @@ class Udemy:
         stream.setLevel(self.log_level)
         stream.setFormatter(console_formatter)
 
-        # create a handler for file logging
-        file_handler = logging.FileHandler(self.log_file_path)
+        # create a handler for file logging; utf-8 keeps emoji and non-cp1252
+        # titles from crashing on Windows
+        file_handler = logging.FileHandler(
+            self.log_file_path, encoding="utf-8", errors="replace"
+        )
         file_handler.setFormatter(file_formatter)
 
-        # construct the logger
+        # construct the logger; drop handlers from previous constructions so
+        # repeated instantiation doesn't duplicate every log line
         self.logger = logging.getLogger(LOGGER_NAME)
         self.logger.setLevel(self.log_level)
+        for handler in list(self.logger.handlers):
+            try:
+                handler.close()
+            except Exception:
+                pass
+            self.logger.removeHandler(handler)
         self.logger.addHandler(stream)
         self.logger.addHandler(file_handler)
 
