@@ -205,6 +205,20 @@ def main():
         type=chapter_filter,
         help="Download specific chapters. Use comma separated values and ranges (e.g., '1,3-5,7,9-11').",
     )
+    parser.add_argument(
+        "--request-timeout",
+        dest="request_timeout",
+        type=int_in_range(5, 600),
+        default=120,
+        help="Timeout in seconds for API requests (default: 120)",
+    )
+    parser.add_argument(
+        "--max-retries",
+        dest="max_retries",
+        type=int_in_range(1, 20),
+        default=10,
+        help="Maximum retry attempts for failed API requests (default: 10)",
+    )
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
     args = parser.parse_args()
