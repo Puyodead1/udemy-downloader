@@ -32,7 +32,7 @@ PRACTICE_QUESTIONS_URL = "https://{portal_name}.udemy.com/api-2.0/practices/{pra
 PRACTICE_SUPPLEMENTARY_ASSET_URL = "https://{portal_name}.udemy.com/api-2.0/practices/{practice_id}/supplementary-assets/{asset_id}/?fields[asset]=download_urls"
 PRACTICE_VIDEO_ASSET_URL = "https://{portal_name}.udemy.com/api-2.0/assets/{asset_id}/?fields[asset]=@min,status,delayed_asset_message,processing_errors,time_estimation,media_license_token,media_sources,thumbnail_url,captions,thumbnail_sprite,created"
 ROLE_PLAY_URL = "https://{portal_name}.udemy.com/course/{course_name}/learn/role-play/{role_play_id}/?udfrontends=true&cteMode=standalone"
-LECTURE_URL = "https://{portal_name}.udemy.com/api-2.0/users/me/subscribed-courses/{course_id}/lectures/{lecture_id}/?fields[lecture]=asset,description,download_url,is_free,last_watched_second&fields[asset]=asset_type,length,media_license_token,course_is_drmed,media_sources,captions,thumbnail_sprite,slides,slide_urls,download_urls,external_url&q={rand}"
+LECTURE_URL = "https://{portal_name}.udemy.com/api-2.0/users/me/subscribed-courses/{course_id}/lectures/{lecture_id}/?fields[lecture]=asset,description,download_url,is_free,last_watched_second&fields[asset]=asset_type,length,media_license_token,course_is_drmed,media_sources,stream_urls,captions,thumbnail_sprite,slides,slide_urls,download_urls,external_url&q={rand}"
 LICENSE_URL = (
     "https://{portal_name}.udemy.com/media-license-server/validate-auth-token?drm_type=widevine&auth_token={auth_token}"
 )
