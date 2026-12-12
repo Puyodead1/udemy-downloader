@@ -11,6 +11,7 @@ import time
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
+from urllib.parse import unquote
 
 import browser_cookie3
 import m3u8
@@ -764,10 +765,15 @@ class Udemy:
     def _extract_course(self, response, course_name: str):
         _temp = {}
         if response:
+            course_name = unquote(course_name)
             for entry in response:
                 course_id = str(entry.get("id"))
                 published_title = entry.get("published_title")
-                if course_name in (published_title, course_id):
+                url_slug = (
+                    (entry.get("url") or "").strip("/").rsplit("/", 1)[-1]
+                )
+                title = entry.get("title")
+                if course_name in (published_title, course_id, url_slug, title):
                     _temp = entry
                     break
         return _temp
