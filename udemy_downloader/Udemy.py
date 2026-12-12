@@ -1220,9 +1220,14 @@ class Udemy:
                     self.logger.info(
                         "Processing {} caption(s)...".format(len(subtitles))
                     )
+                    requested_languages = (
+                        [part.strip() for part in self.lang.split(",")]
+                        if self.lang
+                        else []
+                    )
                     for subtitle in subtitles:
                         lang = subtitle.get("language")
-                        if lang == self.lang or self.lang == "all":
+                        if lang in requested_languages or self.lang == "all":
                             if not self.process_caption(
                                 subtitle, lecture_title, chapter_dir
                             ):
