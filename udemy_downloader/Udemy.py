@@ -1525,6 +1525,7 @@ class Udemy:
                                 "aria2c",
                                 "--downloader-args",
                                 'aria2c:"--disable-ipv6"',
+                                *self._ytdlp_request_args(),
                                 "-o",
                                 f"{temp_filepath}",
                                 f"{url}",
@@ -1591,6 +1592,7 @@ class Udemy:
             "aria2c",
             "--downloader-args",
             'aria2c:"--disable-ipv6"',
+            *self._ytdlp_request_args(),
             "--fixup",
             "never",
             "-k",
@@ -1723,6 +1725,22 @@ class Udemy:
                     os.unlink(url[7:])
                 except:
                     pass
+
+    def _ytdlp_request_args(self):
+        """Cookies and browser-like headers for Udemy media requests.
+
+        Some CDN endpoints reject requests without the course cookies or a
+        Udemy Referer/Origin, even though the signed URL itself is valid."""
+        args = []
+        if self.cookies_path.is_file():
+            args += ["--cookies", str(self.cookies_path)]
+        args += [
+            "--add-header",
+            "Referer:https://www.udemy.com/",
+            "--add-header",
+            "Origin:https://www.udemy.com/",
+        ]
+        return args
 
     def _ffmpeg_prefix(self):
         """The start of an ffmpeg command: lower priority off windows, and gpu decoding when encoding with nvenc"""
