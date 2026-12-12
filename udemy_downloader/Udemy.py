@@ -1203,12 +1203,24 @@ class Udemy:
                                         "    > Failed to write html file"
                                     )
                                     self.summary["failed"].append(lecture_title)
-                        elif self.process_lecture(
-                            parsed_lecture, lecture_path, chapter_dir
-                        ):
-                            self.summary["downloaded"] += 1
                         else:
-                            self.summary["failed"].append(lecture_title)
+                            started_at = time.monotonic()
+                            if self.process_lecture(
+                                parsed_lecture, lecture_path, chapter_dir
+                            ):
+                                elapsed = time.monotonic() - started_at
+                                if lecture_path.is_file():
+                                    size_mb = (
+                                        lecture_path.stat().st_size / 1024 / 1024
+                                    )
+                                    speed = size_mb / elapsed if elapsed > 0 else 0
+                                    self.logger.info(
+                                        f"      > Completed in {elapsed:.1f}s | "
+                                        f"{size_mb:.1f} MB | {speed:.1f} MB/s"
+                                    )
+                                self.summary["downloaded"] += 1
+                            else:
+                                self.summary["failed"].append(lecture_title)
 
                 # download subtitles for this lecture
                 subtitles = parsed_lecture.get("subtitles")
