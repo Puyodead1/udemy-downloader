@@ -1095,7 +1095,13 @@ class Udemy:
         course_dir.mkdir(parents=True, exist_ok=True)
 
         # lecture counts plus everything that failed, reported once processing finishes
-        self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
+        self.summary = {
+            "downloaded": 0,
+            "already_present": 0,
+            "failed": [],
+            "downloaded_items": [],
+            "present_items": [],
+        }
 
         for chapter in self.parsed_data.get("chapters"):
             chapter_title: str = chapter.get("chapter_title")
@@ -1132,6 +1138,9 @@ class Udemy:
                             f"      > {clazz.capitalize()} '{lecture_title}' is already downloaded, skipping..."
                         )
                         self.summary["already_present"] += 1
+                        self.summary["present_items"].append(
+                            f"{chapter_title}/{lecture_title}"
+                        )
                         continue
                     try:
                         if clazz == "quiz":
@@ -1145,6 +1154,9 @@ class Udemy:
                         ok = False
                     if ok:
                         self.summary["downloaded"] += 1
+                        self.summary["downloaded_items"].append(
+                            f"{chapter_title}/{lecture_title}"
+                        )
                     else:
                         self.summary["failed"].append(f"{lecture_title} ({clazz})")
                     continue
@@ -1176,6 +1188,9 @@ class Udemy:
                             % lecture_title
                         )
                         self.summary["already_present"] += 1
+                        self.summary["present_items"].append(
+                            f"{chapter_title}/{lecture_title}"
+                        )
                     else:
                         # Check if the file is an html file
                         if extension == "html":
@@ -1198,6 +1213,9 @@ class Udemy:
                                     ) as f:
                                         f.write(html_content)
                                     self.summary["downloaded"] += 1
+                                    self.summary["downloaded_items"].append(
+                                        f"{chapter_title}/{lecture_title}"
+                                    )
                                 except Exception:
                                     self.logger.exception(
                                         "    > Failed to write html file"
@@ -1207,6 +1225,9 @@ class Udemy:
                             parsed_lecture, lecture_path, chapter_dir
                         ):
                             self.summary["downloaded"] += 1
+                            self.summary["downloaded_items"].append(
+                                f"{chapter_title}/{lecture_title}"
+                            )
                         else:
                             self.summary["failed"].append(lecture_title)
 
@@ -1338,6 +1359,19 @@ class Udemy:
             self.summary["already_present"],
             len(failed),
         )
+        if self.summary["downloaded_items"]:
+            label = (
+                "> Would download:"
+                if getattr(self, "dry_run", False)
+                else "> Downloaded:"
+            )
+            self.logger.info(label)
+            for item in self.summary["downloaded_items"]:
+                self.logger.info(f"    - {item}")
+        if self.summary["present_items"]:
+            self.logger.info("> Already present:")
+            for item in self.summary["present_items"]:
+                self.logger.info(f"    - {item}")
         if failed:
             self.logger.warning(
                 "> These items failed, run the same command again to retry them:"
