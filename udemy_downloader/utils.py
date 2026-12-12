@@ -258,6 +258,23 @@ def check_for_aria():
         return True
 
 
+def check_for_ytdlp():
+    try:
+        subprocess.Popen(
+            ["yt-dlp", "--version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).wait()
+        return True
+    except FileNotFoundError:
+        return False
+    except Exception:
+        logger.exception(
+            "> Unexpected exception while checking for yt-dlp, please report this!"
+        )
+        return True
+
+
 def check_for_ffmpeg():
     try:
         # Run ffmpeg and capture its output
