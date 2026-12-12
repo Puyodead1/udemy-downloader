@@ -1493,6 +1493,18 @@ class Udemy:
             sources = lecture.get("sources")
             sources = sorted(sources, key=lambda x: int(x.get("height")), reverse=True)
             if sources:
+                # a .tmp file next to an existing video means a previous H.265
+                # encode was interrupted before it could replace the original
+                interrupted_encode = Path(str(lecture_path) + ".tmp")
+                if os.path.isfile(lecture_path) and interrupted_encode.exists():
+                    if self.use_h265:
+                        self.logger.info(
+                            "      > Raw video exists but H.265 encoding was "
+                            "interrupted, resuming the encode..."
+                        )
+                        return self.encode_h265(lecture_path)
+                    interrupted_encode.unlink(missing_ok=True)
+
                 if not os.path.isfile(lecture_path):
                     self.logger.info(
                         "      > Lecture doesn't have DRM, attempting to download..."
