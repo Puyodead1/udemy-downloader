@@ -1871,7 +1871,7 @@ class Udemy:
                     self.logger.debug("    > Converting caption to SRT format...")
                     convert(lecture_dir, filename_no_ext)
                     self.logger.debug("    > Caption conversion complete.")
-                    if not self.keep_vtt:
+                    if not self.keep_vtt and filepath.is_file():
                         filepath.unlink()
                 except Exception:
                     self.logger.exception("    > Error converting caption")
