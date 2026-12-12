@@ -243,6 +243,44 @@ def log_subprocess_output(prefix: str, pipe: IO[bytes]):
         pipe.flush()
 
 
+def get_video_duration(filepath) -> float | None:
+    """Return a video's duration in seconds via ffprobe, or None on failure."""
+    from pathlib import Path
+
+    filepath = Path(filepath)
+    if not filepath.is_file():
+        return None
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_streams",
+                str(filepath),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        if result.returncode != 0:
+            return None
+        data = json.loads(result.stdout)
+        for stream in data.get("streams", []):
+            if stream.get("codec_type") == "video":
+                return float(stream.get("duration", 0))
+        streams = data.get("streams", [])
+        if streams:
+            return float(streams[0].get("duration", 0))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        pass
+    return None
+
+
 def check_for_aria():
     try:
         subprocess.Popen(

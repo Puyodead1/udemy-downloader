@@ -102,6 +102,12 @@ def main():
         help="If specified, quizzes, practice assignments and role plays will be downloaded",
     )
     parser.add_argument(
+        "--sync",
+        dest="sync",
+        action="store_true",
+        help="Compare the course with .sync-manifest.json and download only new or changed lectures",
+    )
+    parser.add_argument(
         "--keep-vtt",
         dest="keep_vtt",
         action="store_true",
