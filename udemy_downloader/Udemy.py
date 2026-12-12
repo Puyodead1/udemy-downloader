@@ -48,6 +48,7 @@ from udemy_downloader.UdemyAuth import UdemyAuth
 from udemy_downloader.utils import (
     check_for_aria,
     check_for_ffmpeg,
+    check_for_ytdlp,
     deEmojify,
     download_aria,
     log_subprocess_output,
@@ -210,8 +211,17 @@ class Udemy:
         self.logger.addHandler(file_handler)
 
     def pre_check(self):
+        # --info and --dry-run do not download anything.
+        if self.info or getattr(self, "dry_run", False):
+            self.logger.debug(
+                "Skipping external dependency checks in info/dry-run mode."
+            )
+            return
+
         is_aria_installed = check_for_aria()
         is_ffmpeg_installed, ffmpeg_version = check_for_ffmpeg()
+        needs_ytdlp = not self.skip_lectures
+        is_ytdlp_installed = check_for_ytdlp() if needs_ytdlp else True
 
         if not is_aria_installed:
             self.logger.fatal("> Failed to find Aria2c!")
@@ -219,6 +229,14 @@ class Udemy:
 
         if not is_ffmpeg_installed:
             self.logger.fatal("> Failed to find FFmpeg!")
+            sys.exit(1)
+
+        if not needs_ytdlp:
+            self.logger.debug("yt-dlp is not required for this run.")
+        elif not is_ytdlp_installed:
+            self.logger.fatal(
+                "> Failed to find yt-dlp! Install it with: pip install yt-dlp"
+            )
             sys.exit(1)
 
         # ffmpeg version check, 5.0+ is required
