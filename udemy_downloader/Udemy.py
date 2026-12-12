@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
@@ -164,6 +165,8 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.encoding_futures = []
+        self._encode_executor = ThreadPoolExecutor(max_workers=2)
         self.device = None
 
         # Process the chapter filter
@@ -1328,6 +1331,8 @@ class Udemy:
                                     f.write(content)
 
 
+        self._wait_for_encodes()
+
         self.log_summary()
 
     def log_summary(self):
@@ -1536,7 +1541,7 @@ class Udemy:
                             if ret_code == 0:
                                 self.logger.info("      > HLS Download success")
                                 if self.use_h265:
-                                    self.encode_h265(lecture_path)
+                                    self._submit_encode(lecture_path)
                                 return True
                             self.logger.error(
                                 f"      > HLS download failed with return code {ret_code}"
@@ -1550,7 +1555,7 @@ class Udemy:
                                 f"      > Download return code: {ret_code}"
                             )
                             if self.use_h265:
-                                self.encode_h265(lecture_path)
+                                self._submit_encode(lecture_path)
                             return True
                     except Exception:
                         self.logger.exception(">        Error downloading lecture")
@@ -1753,19 +1758,52 @@ class Udemy:
         # hvc1 lets apple players (quicktime, safari) play the file
         return [*encoder, "-tag:v", "hvc1"]
 
+    def _submit_encode(self, path: Path):
+        self.logger.info("      > Queued H.265 encoding in the background")
+        self.encoding_futures.append(
+            self._encode_executor.submit(self.encode_h265, path)
+        )
+
+    def _wait_for_encodes(self):
+        if not self.encoding_futures:
+            return
+        total = len(self.encoding_futures)
+        self.logger.info(
+            f"> Waiting for {total} background H.265 encoding(s) to finish..."
+        )
+        failed = 0
+        for future in as_completed(self.encoding_futures):
+            try:
+                if not future.result():
+                    failed += 1
+            except Exception:
+                self.logger.exception("> Background H.265 encoding failed")
+                failed += 1
+        self.logger.info(
+            f"> Background encoding finished: {total - failed} succeeded, "
+            f"{failed} failed"
+        )
+        self._encode_executor.shutdown(wait=True)
+
     def encode_h265(self, path: Path):
         """Re-encode a downloaded video to h265 in place, keeping the original if encoding fails"""
         tmp_path = path.with_name(path.name + ".tmp")
+        is_mkv = path.suffix.lower() == ".mkv"
+        h265_args = self._h265_args()
+        if is_mkv and "-tag:v" in h265_args:
+            # hvc1 is an mp4-only tag; remove the flag and its value
+            tag_index = h265_args.index("-tag:v")
+            del h265_args[tag_index : tag_index + 2]
         command = self._ffmpeg_prefix()
         command += [
             "-y",
             "-i",
             str(path),
-            *self._h265_args(),
+            *h265_args,
             "-c:a",
             "copy",
             "-f",
-            "mp4",
+            "matroska" if is_mkv else "mp4",
             "-metadata",
             FFMPEG_COMMENT,
             str(tmp_path),
