@@ -52,6 +52,7 @@ from udemy_downloader.utils import (
     download_aria,
     log_subprocess_output,
     extract_role_play,
+    inject_chapter_marker,
     parse_chapter_filter,
     extract_pssh,
     fix_empty_saiz,
@@ -1535,6 +1536,7 @@ class Udemy:
                             ret_code = process.wait()
                             if ret_code == 0:
                                 self.logger.info("      > HLS Download success")
+                                inject_chapter_marker(lecture_path, lecture_title)
                                 if self.use_h265:
                                     self.encode_h265(lecture_path)
                                 return True
@@ -1549,6 +1551,7 @@ class Udemy:
                             self.logger.debug(
                                 f"      > Download return code: {ret_code}"
                             )
+                            inject_chapter_marker(lecture_path, lecture_title)
                             if self.use_h265:
                                 self.encode_h265(lecture_path)
                             return True

@@ -4,6 +4,7 @@ import os
 import re
 import struct
 import subprocess
+import tempfile
 from typing import IO
 
 import demoji
@@ -241,6 +242,68 @@ def log_subprocess_output(prefix: str, pipe: IO[bytes]):
         for line in iter(pipe.readline, b""):
             logger.debug("[%s]: %r", prefix, line.decode("utf8").strip())
         pipe.flush()
+
+
+def inject_chapter_marker(filepath, title: str) -> bool:
+    """Embed a single chapter marker with the lecture title via ffmetadata."""
+    from pathlib import Path
+
+    path = Path(filepath)
+    if not path.is_file():
+        return False
+
+    safe_title = title.replace("\n", " ").replace("\r", " ")
+    metadata = (
+        ";FFMETADATA1\n"
+        "[CHAPTER]\n"
+        "TIMEBASE=1/1000\n"
+        "START=0\n"
+        "END=9999999\n"
+        f"title={safe_title}\n"
+    )
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".txt", delete=False, encoding="utf-8"
+    ) as metadata_file:
+        metadata_file.write(metadata)
+        metadata_path = metadata_file.name
+
+    temp_output = str(path) + f".chapters.tmp{path.suffix}"
+    command = [
+        "ffmpeg",
+        "-nostdin",
+        "-y",
+        "-i",
+        str(path),
+        "-i",
+        metadata_path,
+        "-map_metadata",
+        "1",
+        "-codec",
+        "copy",
+        temp_output,
+    ]
+    try:
+        result = subprocess.run(
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        if result.returncode != 0:
+            logger.warning("> Could not embed the lecture title as a chapter marker")
+            return False
+        Path(temp_output).replace(path)
+        return True
+    except OSError:
+        logger.warning("> Could not embed the lecture title as a chapter marker")
+        return False
+    finally:
+        try:
+            os.unlink(metadata_path)
+        except OSError:
+            pass
+        try:
+            if os.path.exists(temp_output):
+                os.unlink(temp_output)
+        except OSError:
+            pass
 
 
 def check_for_aria():
