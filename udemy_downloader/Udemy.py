@@ -6,6 +6,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -570,7 +571,7 @@ class Udemy:
         _temp = []
 
         # get temp folder
-        temp_path = Path(Path.cwd(), "temp")
+        temp_path = self.home_dir / "temp"
 
         # ensure the folder exists
         temp_path.mkdir(parents=True, exist_ok=True)
@@ -644,7 +645,7 @@ class Udemy:
             # resolve relative segment URLs. Passing the remote URL directly
             # makes yt-dlp resolve segments against the wrong origin and can
             # trigger 403s or "URI None" errors.
-            temp_path = Path(Path.cwd(), "temp")
+            temp_path = self.home_dir / "temp"
             temp_path.mkdir(parents=True, exist_ok=True)
             match = asset_id_re.search(url)
             asset_id = (
@@ -1362,6 +1363,17 @@ class Udemy:
                                 ) as f:
                                     f.write(content)
 
+
+        # playlist/manifest caches are only needed during this run
+        temp_path = self.home_dir / "temp"
+        if temp_path.exists():
+            try:
+                shutil.rmtree(temp_path)
+                self.logger.info("> Cleaned up temporary manifest cache.")
+            except OSError as error:
+                self.logger.warning(
+                    f"> Could not clean up the temp cache: {error}"
+                )
 
         self.log_summary()
 
