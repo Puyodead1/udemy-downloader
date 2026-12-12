@@ -1080,6 +1080,56 @@ class Udemy:
 
         return lecture
 
+    def _can_skip_parsing(self, lecture, chapter_dir: Path, lecture_title: str) -> bool:
+        """Return True when a complete video and all requested captions exist.
+
+        Checking the raw asset metadata avoids fetching the HLS/DASH manifest
+        for every already-downloaded lecture on a re-run.
+        """
+        if self.skip_lectures:
+            return False
+
+        data = lecture.get("data") or {}
+        asset = data.get("asset") or {}
+        asset_type = (asset.get("asset_type") or "").lower()
+        has_video = (
+            bool(asset.get("stream_urls"))
+            or bool(asset.get("media_sources"))
+            or asset_type == "video"
+        )
+        if not has_video:
+            return False
+
+        # A top-level downloadable asset or supplementary assets still need
+        # parsing, so don't take the fast path for those lectures.
+        if asset_type in DOWNLOADABLE_ASSETS:
+            return False
+        if self.download_assets and data.get("supplementary_assets"):
+            return False
+
+        extension = getattr(self, "vid_ext", ".mp4")
+        path = chapter_dir / sanitize_filename(
+            deEmojify(lecture_title + extension)
+        )
+        if not path.is_file() or Path(str(path) + ".aria2").exists():
+            return False
+        if path.stat().st_size < 10 * 1024:
+            return False
+
+        if self.download_captions and self.lang and asset.get("captions"):
+            if self.lang == "all":
+                # every available caption is requested; parse to discover them
+                return False
+            base = sanitize_filename(lecture_title)
+            for language in self.lang.split(","):
+                language = language.strip()
+                srt = chapter_dir / f"{base}_{language}.srt"
+                vtt = chapter_dir / f"{base}_{language}.vtt"
+                if not srt.is_file() and not vtt.is_file():
+                    return False
+
+        return True
+
     def process_parsed_content(self):
         total_chapters = self.parsed_data.get("total_chapters")
         total_lectures = self.parsed_data.get("total_lectures")
@@ -1153,6 +1203,15 @@ class Udemy:
                 # lecture_index = lecture.get("lecture_index")  # this is the raw object index from udemy
 
                 lecture_title = lecture.get("lecture_title")
+
+                if self._can_skip_parsing(lecture, chapter_dir, lecture_title):
+                    self.logger.info(
+                        "      > Lecture '%s' is already downloaded, skipping..."
+                        % lecture_title
+                    )
+                    self.summary["already_present"] += 1
+                    continue
+
                 parsed_lecture = self._parse_lecture(lecture)
 
                 lecture_extension = parsed_lecture.get("extension")
