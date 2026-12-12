@@ -109,7 +109,7 @@ usage: __main__.py [-h] [-b BEARER_TOKEN] [-q QUALITY] [-l LANG] [-cd CONCURRENT
                    [--download-assets] [--download-captions] [--download-quizzes] [--keep-vtt] [--skip-hls] [--info]
                    [--id-as-course-name] [-sc] [--save-to-file] [--load-from-file] [--log-level LOG_LEVEL]
                    [--browser {chrome,firefox,opera,edge,brave,chromium,vivaldi,safari,file}] [--use-h265]
-                   [--h265-crf H265_CRF] [--h265-preset H265_PRESET] [--use-nvenc] [--out OUT]
+                   [--h265-crf H265_CRF] [--h265-preset H265_PRESET] [--use-nvenc] [--use-qsv] [--out OUT]
                    [--continue-lecture-numbers] [--chapter CHAPTER_FILTER_RAW] [--device DEVICE]
                    course_url
 
@@ -157,6 +157,8 @@ options:
                         Set a custom preset value for H.265 encoding. FFMPEG default is medium
   --use-nvenc           Whether to use the NVIDIA hardware transcoding for H.265. Only works if you have a supported
                         NVIDIA GPU and ffmpeg with nvenc support
+  --use-qsv             Encode H.265 with Intel Quick Sync Video (implies --use-h265). Requires FFmpeg with hevc_qsv
+                        support and an accessible Intel GPU
   --out, -o OUT         Set the path to the output directory
   --continue-lecture-numbers, -n
                         Use continuous lecture numbering instead of per-chapter
@@ -214,6 +216,8 @@ options:
     -   `python -m udemy_downloader <Course URL> --use-h265 --h265-preset faster`
 -   Encode in H.265 using NVIDIA hardware transcoding:
     -   `python -m udemy_downloader <Course URL> --use-h265 --use-nvenc`
+-   Encode in H.265 using Intel Quick Sync Video:
+    -   `python -m udemy_downloader <Course URL> --use-h265 --use-qsv`
 -   Use continuous numbering (don't restart at 1 in every chapter):
     -   `python -m udemy_downloader <Course URL> --continue-lecture-numbers`
     -   `python -m udemy_downloader <Course URL> -n`

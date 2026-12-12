@@ -100,6 +100,7 @@ class Udemy:
         h265_crf: int,
         h265_preset: str,
         use_nvenc: bool,
+        use_qsv: bool,
         log_level_str: str,
         id_as_course_name: bool,
         out: Union[str, None],
@@ -156,10 +157,11 @@ class Udemy:
         self.course_url = course_url
         self.info = info
         # nvenc only encodes h265 here, so asking for it implies h265
-        self.use_h265 = use_h265 or use_nvenc
+        self.use_h265 = use_h265 or use_nvenc or use_qsv
         self.h265_crf = h265_crf
         self.h265_preset = h265_preset
         self.use_nvenc = use_nvenc
+        self.use_qsv = use_qsv
         self.id_as_course_name = id_as_course_name
         self.assume_yes = assume_yes
         self.out = out
@@ -1573,6 +1575,11 @@ class Udemy:
         output_path: Path,
         chapter_dir: Path,
     ):
+        # yt-dlp writes its temporary tracks in the chapter directory. Resolve
+        # all paths before changing cwd so FFmpeg does not interpret the final
+        # output path relative to that directory as well.
+        chapter_dir = Path(chapter_dir).resolve()
+        output_path = Path(output_path).resolve()
         os.chdir(chapter_dir)
 
         video_filepath_enc = lecture_id + ".encrypted.mp4"
@@ -1724,12 +1731,29 @@ class Udemy:
                 except:
                     pass
 
-    def _ffmpeg_prefix(self):
-        """The start of an ffmpeg command: lower priority off windows, and gpu decoding when encoding with nvenc"""
+    def _run_ffmpeg(self, args: list, hwaccel=True):
+        """Run ffmpeg with the prefix and args, and return its exit code"""
+        command = self._ffmpeg_prefix(hwaccel) + args
+        self.logger.debug(" ".join(command))
+        process = subprocess.Popen(command)
+        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
+        log_subprocess_output("FFMPEG-STDERR", process.stderr)
+        ret_code = process.wait()
+        if ret_code != 0 and hwaccel and self.use_h265 and self.use_qsv:
+            # unlike cuda, qsv decoding has no software fallback, and it can't decode every source
+            # (h264 4:4:4, 4:2:2 and 10-bit fail on iris xe)
+            self.logger.warning("      > FFmpeg failed with Quick Sync decoding, retrying with software decoding")
+            return self._run_ffmpeg(args, hwaccel=False)
+        return ret_code
+
+    def _ffmpeg_prefix(self, hwaccel=True):
+        """The start of an ffmpeg command: lower priority off windows, and gpu decoding when encoding with nvenc or qsv"""
         command = [] if os.name == "nt" else ["nice", "-n", "7"]
         command += ["ffmpeg"]
         if self.use_h265 and self.use_nvenc:
             command += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        elif self.use_h265 and self.use_qsv and hwaccel:
+            command += ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
         return command
 
     def _h265_args(self):
@@ -1748,6 +1772,15 @@ class Udemy:
                 "-preset",
                 NVENC_PRESETS[self.h265_preset],
             ]
+        elif self.use_qsv:
+            encoder = [
+                "-c:v",
+                "hevc_qsv",
+                "-global_quality",
+                str(self.h265_crf),
+                "-preset",
+                self.h265_preset,
+            ]
         else:
             encoder = ["-c:v", "libx265", "-crf", str(self.h265_crf), "-preset", self.h265_preset]
         # hvc1 lets apple players (quicktime, safari) play the file
@@ -1756,8 +1789,7 @@ class Udemy:
     def encode_h265(self, path: Path):
         """Re-encode a downloaded video to h265 in place, keeping the original if encoding fails"""
         tmp_path = path.with_name(path.name + ".tmp")
-        command = self._ffmpeg_prefix()
-        command += [
+        command = [
             "-y",
             "-i",
             str(path),
@@ -1771,11 +1803,7 @@ class Udemy:
             str(tmp_path),
         ]
         self.logger.info("      > Encoding to H.265, this might take a minute...")
-        self.logger.debug(" ".join(command))
-        process = subprocess.Popen(command)
-        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
-        log_subprocess_output("FFMPEG-STDERR", process.stderr)
-        ret_code = process.wait()
+        ret_code = self._run_ffmpeg(command)
         if ret_code != 0:
             # the unencoded download is kept, so the lecture still counts as downloaded
             self.logger.error(f"      > Encoding returned non-zero return code {ret_code}, keeping the original")
@@ -1796,8 +1824,7 @@ class Udemy:
         decryption_arg = ["-decryption_key", key] if key is not None else []
 
         # build an argument list instead of a shell string so titles can't inject commands
-        command = self._ffmpeg_prefix()
-        command += ["-y", *decryption_arg, "-i", str(video_filepath)]
+        command = ["-y", *decryption_arg, "-i", str(video_filepath)]
         # audio_filepath is None for silent lectures that only have a video track
         if audio_filepath is not None:
             command += [*decryption_arg, "-i", str(audio_filepath)]
@@ -1818,11 +1845,7 @@ class Udemy:
             str(output_path),
         ]
 
-        self.logger.debug(" ".join(command))
-        process = subprocess.Popen(command)
-        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
-        log_subprocess_output("FFMPEG-STDERR", process.stderr)
-        ret_code = process.wait()
+        ret_code = self._run_ffmpeg(command)
         if ret_code != 0:
             raise Exception("Muxing returned a non-zero exit code")
 
