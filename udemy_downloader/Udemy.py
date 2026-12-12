@@ -107,13 +107,17 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        request_timeout: int = 120,
+        max_retries: int = 10,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
         self.session: Union[Session, None] = None
         self.cj: CookieJar = None
         self.logger: logging.Logger
-        self.auth = UdemyAuth()
+        self.auth = UdemyAuth(
+            timeout=request_timeout, max_retries=max_retries
+        )
         self.parsed_data = {}
 
         self.home_dir = Path(os.getcwd())

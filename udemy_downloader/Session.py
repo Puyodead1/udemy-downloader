@@ -31,7 +31,7 @@ class Session(object):
         url = VISIT_URL.format(portal_name=portal_name)
         logger.info(f"Visiting {url} to clear Cloudflare...")
         try:
-            r = self._session.get(url, timeout=120)
+            r = self._session.get(url, timeout=self._timeout)
         except requests.exceptions.RequestException as e:
             logger.error(f"Request Exception: {e}")
             return False
