@@ -1077,6 +1077,25 @@ class Udemy:
                 "asset_id": lecture_data.get("id"),
                 "type": lecture_data.get("type"),
             }
+            # Assignment pages are plain curriculum items without an asset
+            # object. Save whatever body/description the API exposes as HTML.
+            if lecture.get("_class") == "assignment":
+                body = (
+                    lecture_data.get("body")
+                    or lecture_data.get("description")
+                    or ""
+                )
+                if not isinstance(body, str):
+                    body = json.dumps(body)
+                lecture.update(
+                    {
+                        "html_content": body,
+                        "extension": "html",
+                        "subtitle_count": 0,
+                        "sources_count": 0,
+                        "is_encrypted": False,
+                    }
+                )
 
         return lecture
 
@@ -1391,7 +1410,13 @@ class Udemy:
                             }
                         )
                         chapter_index_counter += 1
-                elif clazz in ("lecture", "quiz", "practice", "role-play"):
+                elif clazz in (
+                    "lecture",
+                    "quiz",
+                    "practice",
+                    "role-play",
+                    "assignment",
+                ):
                     lecture_counter += 1
                     lecture_id = entry.get("id")
                     if len(self.parsed_data["chapters"]) == 0:
