@@ -5,7 +5,7 @@ from pathlib import Path
 
 from udemy_downloader.constants import NVENC_PRESETS, X265_PRESETS
 from udemy_downloader.Udemy import Udemy
-from udemy_downloader.utils import parse_chapter_filter
+from udemy_downloader.utils import parse_chapter_filter, parse_lecture_filter
 
 
 def int_in_range(minimum: int, maximum: int):
@@ -32,6 +32,14 @@ def course_url(value: str):
 def chapter_filter(value: str):
     try:
         parse_chapter_filter(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error))
+    return value
+
+
+def lecture_filter(value: str):
+    try:
+        parse_lecture_filter(value)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error))
     return value
@@ -204,6 +212,12 @@ def main():
         dest="chapter_filter_raw",
         type=chapter_filter,
         help="Download specific chapters. Use comma separated values and ranges (e.g., '1,3-5,7,9-11').",
+    )
+    parser.add_argument(
+        "--lecture",
+        dest="lecture_filter_raw",
+        type=lecture_filter,
+        help="Download specific lectures within each selected chapter. Uses the same syntax as --chapter.",
     )
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
