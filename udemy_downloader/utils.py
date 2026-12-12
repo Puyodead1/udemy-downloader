@@ -239,7 +239,9 @@ def deEmojify(inputStr: str):
 def log_subprocess_output(prefix: str, pipe: IO[bytes]):
     if pipe:
         for line in iter(pipe.readline, b""):
-            logger.debug("[%s]: %r", prefix, line.decode("utf8").strip())
+            logger.debug(
+                "[%s]: %r", prefix, line.decode("utf8", errors="replace").strip()
+            )
         pipe.flush()
 
 
@@ -266,6 +268,8 @@ def check_for_ffmpeg():
             stderr=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         # Parse the first line of the output to extract the version
         first_line = (

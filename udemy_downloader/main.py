@@ -38,6 +38,12 @@ def chapter_filter(value: str):
 
 
 def main():
+    # Windows consoles often use a code page that cannot encode emoji or
+    # zero-width characters from lecture titles; replace them instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(description="Udemy Downloader")
     parser.add_argument("course_url", type=course_url, help="The URL of the course to download")
     # a bearer token and browser cookies are two different ways to log in, so only one can be used
