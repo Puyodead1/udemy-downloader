@@ -40,6 +40,7 @@ from udemy_downloader.constants import (
     PRACTICE_URL,
     PRACTICE_VIDEO_ASSET_URL,
     QUIZ_URL,
+    ROLE_PLAY_API_URL,
     ROLE_PLAY_URL,
     SUBSCRIPTION_COURSES_URL,
 )
@@ -2032,15 +2033,20 @@ class Udemy:
 
         self.logger.info(f"  > Processing role play {lecture_index}")
 
-        # the role play is only available in the course page, which needs the access_token cookie
+        # Udemy no longer server-renders role play data in the course page;
+        # fetch it from the API and keep the scrape as a fallback.
         cookies = self.session._session.cookies
         if self.bearer_token and not cookies.get("access_token"):
             cookies.set("access_token", self.bearer_token, domain="www.udemy.com")
 
-        url = ROLE_PLAY_URL.format(
-            portal_name=self.portal_name, course_name=self.course_slug, role_play_id=lecture.get("id")
-        )
-        role_play = extract_role_play(self.session._get(url).text)
+        role_play = self._fetch_role_play_api(lecture.get("id"))
+        if not role_play:
+            url = ROLE_PLAY_URL.format(
+                portal_name=self.portal_name,
+                course_name=self.course_slug,
+                role_play_id=lecture.get("id"),
+            )
+            role_play = extract_role_play(self.session._get(url).text)
         if not role_play:
             self.logger.warning(f"  > Could not extract role play for {lecture_index}.")
             return False
@@ -2066,6 +2072,46 @@ class Udemy:
             lecture_path,
         )
         return True
+
+    def _fetch_role_play_api(self, role_play_id) -> Union[dict, None]:
+        """Fetch role play data from api-2.0 and normalize it to the template shape."""
+        if not getattr(self, "course_id", None) or not role_play_id:
+            return None
+        url = ROLE_PLAY_API_URL.format(
+            portal_name=self.portal_name,
+            course_id=self.course_id,
+            role_play_id=role_play_id,
+        )
+        try:
+            response = self.session._get(url)
+        except Exception as error:
+            self.logger.debug(f"  > Role play API request failed: {error}")
+            return None
+        if not response.ok:
+            self.logger.debug(
+                f"  > Role play API returned {response.status_code}"
+            )
+            return None
+        data = response.json()
+        meeting = data.get("meeting") or {}
+        character = data.get("ai_character") or {}
+        return {
+            "scenario": data.get("scenario", ""),
+            "learnerRole": data.get("learner_role", ""),
+            "meeting": {
+                "title": meeting.get("title", ""),
+                "goalsList": [
+                    goal.get("description", "")
+                    for goal in meeting.get("goals", [])
+                    if isinstance(goal, dict)
+                ],
+            },
+            "aiCharacter": {
+                "name": character.get("name", ""),
+                "role": character.get("role", ""),
+                "details": character.get("details", ""),
+            },
+        }
 
     def load_keys(self):
         if self.key_file_path.exists():
