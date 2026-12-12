@@ -102,6 +102,12 @@ def main():
         help="If specified, quizzes, practice assignments and role plays will be downloaded",
     )
     parser.add_argument(
+        "--zip",
+        dest="zip_course",
+        action="store_true",
+        help="Zip the course directory after downloading",
+    )
+    parser.add_argument(
         "--keep-vtt",
         dest="keep_vtt",
         action="store_true",
