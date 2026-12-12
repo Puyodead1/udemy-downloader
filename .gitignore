@@ -115,6 +115,7 @@ dmypy.json
 
 *.mp4
 keyfile.json
+udemy-downloader.yaml
 test_data.json
 out_dir/
 working_dir/

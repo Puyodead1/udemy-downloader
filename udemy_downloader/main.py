@@ -3,6 +3,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 from udemy_downloader.constants import NVENC_PRESETS, X265_PRESETS
 from udemy_downloader.Udemy import Udemy
 from udemy_downloader.utils import parse_chapter_filter
@@ -37,8 +39,28 @@ def chapter_filter(value: str):
     return value
 
 
+def _load_config(config_path: Path) -> dict:
+    """Load a YAML config file and return it as a flat dict."""
+    if not config_path.is_file():
+        return {}
+    try:
+        with config_path.open("r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError) as error:
+        print(f"[udemy-downloader] WARNING: Failed to load {config_path}: {error}")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Udemy Downloader")
+    parser.add_argument(
+        "--config",
+        dest="config",
+        type=str,
+        default="udemy-downloader.yaml",
+        help="Path to a YAML config file (default: udemy-downloader.yaml)",
+    )
     parser.add_argument("course_url", type=course_url, help="The URL of the course to download")
     # a bearer token and browser cookies are two different ways to log in, so only one can be used
     auth = parser.add_mutually_exclusive_group()
@@ -208,6 +230,29 @@ def main():
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
     args = parser.parse_args()
+
+    # Load YAML defaults; explicitly provided CLI flags win. argparse does not
+    # record whether a flag was provided, so compare each value with its default.
+    config_path = Path(args.config)
+    config_data = _load_config(config_path)
+    if config_data:
+        print(f"[udemy-downloader] INFO: Loaded config from {config_path}")
+        for key, value in config_data.items():
+            if key == "config" or value is None:
+                continue
+            action = next((a for a in parser._actions if a.dest == key), None)
+            if action is None:
+                print(
+                    f"[udemy-downloader] WARNING: Ignoring unknown config key '{key}'"
+                )
+                continue
+            if getattr(args, key) == action.default:
+                setattr(args, key, value)
+
+    if args.bearer_token and args.browser:
+        parser.error("--bearer and --browser can't be combined (check the config file too)")
+
+    del args.config
 
     # the encoders accept different preset names
     valid_presets = NVENC_PRESETS if args.use_nvenc else X265_PRESETS
