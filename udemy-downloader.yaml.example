@@ -1,0 +1,49 @@
+# Copy this file to udemy-downloader.yaml and adjust the values.
+# Command line flags override values from this file.
+# Keys are argparse destination names, not the flag spellings.
+# The course URL is positional and cannot be set in this file.
+
+# Authentication (use one, not both)
+# bearer_token: "YOUR_BEARER_TOKEN"
+browser: "chrome"              # chrome, firefox, edge, brave, chromium, opera, vivaldi, safari, or file
+
+# Download selection
+quality: 1080                  # closest available quality
+lang: "en"                     # "en", "en,ar", or "all"
+concurrent_downloads: 10       # segments downloaded in parallel (1-30)
+skip_lectures: false
+download_assets: false
+download_captions: false
+download_quizzes: false
+keep_vtt: false
+skip_hls: false
+chapter_filter_raw: ""         # e.g. "1,3-5,7"
+
+# Output
+out: "downloads"
+id_as_course_name: false
+use_continuous_lecture_numbers: false
+
+# Encoding
+use_h265: false
+h265_crf: 28
+h265_preset: "medium"
+use_nvenc: false
+
+# Behaviour
+info: false
+assume_yes: false
+is_subscription_course: false
+save_to_file: false
+load_from_file: false
+log_level: "INFO"
+device: ""                     # WVD filename without the .wvd extension
+
+# Companion options; uncomment after the matching PRs are merged
+# sync: false
+# dry_run: false
+# zip_course: false
+# mkv: false
+# lecture_filter_raw: ""
+# request_timeout: 120
+# max_retries: 10
