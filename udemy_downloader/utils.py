@@ -243,6 +243,52 @@ def log_subprocess_output(prefix: str, pipe: IO[bytes]):
         pipe.flush()
 
 
+def is_download_complete(
+    filepath, min_size: int = 10 * 1024, dry_run: bool = False
+) -> bool:
+    """Return True only when a downloaded file is present and not truncated.
+
+    An ``.aria2`` control file means aria2c did not finish. Very small media
+    files usually mean the transfer was interrupted or the server returned an
+    error page. Broken files are removed so the next run starts cleanly.
+    """
+    from pathlib import Path
+
+    path = Path(filepath)
+    if not path.is_file():
+        return False
+
+    aria2_file = Path(str(path) + ".aria2")
+    if aria2_file.exists():
+        logger.info(
+            f"      > Found incomplete download ({path.name}), will re-download"
+        )
+        if dry_run:
+            return False
+        try:
+            path.unlink()
+            aria2_file.unlink()
+        except OSError:
+            pass
+        return False
+
+    if path.suffix.lower() in (".mp4", ".mkv", ".webm", ".pdf"):
+        if path.stat().st_size < min_size:
+            logger.info(
+                f"      > Found broken download ({path.name}, "
+                f"{path.stat().st_size} bytes), will re-download"
+            )
+            if dry_run:
+                return False
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            return False
+
+    return True
+
+
 def check_for_aria():
     try:
         subprocess.Popen(
