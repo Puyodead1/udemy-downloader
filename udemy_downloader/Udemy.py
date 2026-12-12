@@ -53,6 +53,7 @@ from udemy_downloader.utils import (
     log_subprocess_output,
     extract_role_play,
     parse_chapter_filter,
+    parse_lecture_filter,
     extract_pssh,
     fix_empty_saiz,
 )
@@ -105,10 +106,12 @@ class Udemy:
         out: Union[str, None],
         use_continuous_lecture_numbers: bool,
         chapter_filter_raw: Union[str, None] = None,
+        lecture_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
     ):
         self.chapter_filter = None
+        self.lecture_filter = None
         self.keys: dict[str, str] = {}
         self.session: Union[Session, None] = None
         self.cj: CookieJar = None
@@ -170,6 +173,12 @@ class Udemy:
         if chapter_filter_raw:
             self.chapter_filter = parse_chapter_filter(chapter_filter_raw)
             self.logger.info("Chapter filter applied: %s", sorted(self.chapter_filter))
+
+        if lecture_filter_raw:
+            self.lecture_filter = parse_lecture_filter(lecture_filter_raw)
+            self.logger.info(
+                "Lecture filter applied: %s", sorted(self.lecture_filter)
+            )
 
         if device:
             self.device_path = self.devices_dir / f"{device}.wvd"
@@ -1153,6 +1162,19 @@ class Udemy:
                 # lecture_index = lecture.get("lecture_index")  # this is the raw object index from udemy
 
                 lecture_title = lecture.get("lecture_title")
+
+                lecture_index = lecture.get("lecture_index")
+                if (
+                    self.lecture_filter is not None
+                    and lecture_index is not None
+                    and int(lecture_index) not in self.lecture_filter
+                ):
+                    self.logger.info(
+                        "Skipping lecture %s as it is not in the specified filter",
+                        lecture_title,
+                    )
+                    continue
+
                 parsed_lecture = self._parse_lecture(lecture)
 
                 lecture_extension = parsed_lecture.get("extension")
