@@ -394,16 +394,32 @@ class Udemy:
     def _get_quiz_with_info(self, quiz_id: str):
         resp = {"_class": None, "_type": None, "contents": None}
         quiz_json = self._get_quiz(quiz_id)
-        is_only_one = len(quiz_json) == 1 and quiz_json[0]["_class"] == "assessment"
-        is_coding_assignment = quiz_json[0]["assessment_type"] == "coding-problem"
 
-        resp["_class"] = quiz_json[0]["_class"]
+        if not quiz_json:
+            # Some "simple-quiz" entries legitimately have no assessments.
+            # Keep the lecture so an empty quiz page is still written.
+            self.logger.warning(
+                f"Quiz {quiz_id} returned no assessments, writing an empty quiz page."
+            )
+            resp["_class"] = "quiz"
+            resp["_type"] = "normal-quiz"
+            resp["contents"] = []
+            return resp
+
+        is_only_one = (
+            len(quiz_json) == 1 and quiz_json[0].get("_class") == "assessment"
+        )
+        is_coding_assignment = (
+            quiz_json[0].get("assessment_type") == "coding-problem"
+        )
+
+        resp["_class"] = quiz_json[0].get("_class")
 
         if is_only_one and is_coding_assignment:
             assignment = quiz_json[0]
-            prompt = assignment["prompt"]
+            prompt = assignment.get("prompt", {})
 
-            resp["_type"] = assignment["assessment_type"]
+            resp["_type"] = assignment.get("assessment_type")
 
             resp["contents"] = {
                 "instructions": self._get_elem_value_or_none(prompt, "instructions"),
