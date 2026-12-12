@@ -1705,8 +1705,11 @@ class Udemy:
                 temp_output_path,
                 key,
             )
-            self.logger.debug("> Merging complete, renaming final file...")
-            temp_output_path.rename(output_path)
+            self.logger.debug("> Merging complete, moving final file into place...")
+            # replace instead of rename: a stale file from a previous run (for
+            # example an older version of a re-uploaded lecture) must not abort
+            # the mux with Windows error 183
+            os.replace(temp_output_path, output_path)
             self.logger.debug("> Cleaning up temporary files...")
             os.remove(video_filepath_enc)
             if has_audio:
