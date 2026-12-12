@@ -1,3 +1,4 @@
+import hashlib
 import html
 import json
 import logging
@@ -630,8 +631,36 @@ class Udemy:
 
     def _extract_mpd(self, url):
         """extracts mpd streams"""
+        asset_id_re = re.compile(r"assets/(?P<id>\d+)/")
         _temp = []
         try:
+            # Fetch the manifest ourselves and inject a BaseURL so yt-dlp can
+            # resolve relative segment URLs. Passing the remote URL directly
+            # makes yt-dlp resolve segments against the wrong origin and can
+            # trigger 403s or "URI None" errors.
+            temp_path = Path(Path.cwd(), "temp")
+            temp_path.mkdir(parents=True, exist_ok=True)
+            match = asset_id_re.search(url)
+            asset_id = (
+                match.group("id")
+                if match
+                else hashlib.md5(url.encode("utf-8")).hexdigest()[:10]
+            )
+            mpd_path = Path(temp_path, f"index_{asset_id}.mpd")
+
+            response = self.session._get(url)
+            response.raise_for_status()
+            xml_content = response.text
+            base_url = html.escape(url.rsplit("/", 1)[0] + "/")
+            if "<BaseURL>" not in xml_content:
+                xml_content = re.sub(
+                    r"(<MPD[^>]*>)",
+                    rf"\1\n  <BaseURL>{base_url}</BaseURL>",
+                    xml_content,
+                    count=1,
+                )
+            mpd_path.write_text(xml_content, encoding="utf-8")
+
             ytdl = yt_dlp.YoutubeDL(
                 {
                     "quiet": True,
@@ -641,7 +670,7 @@ class Udemy:
                 }
             )
             results = ytdl.extract_info(
-                url, download=False, force_generic_extractor=True
+                mpd_path.as_uri(), download=False, force_generic_extractor=True
             )
             formats = results.get("formats", [])
             best_audio = next(
@@ -674,7 +703,7 @@ class Udemy:
                         x for x in (format.get("format_id"), audio_format_id) if x
                     ),
                     "extension": format.get("ext"),
-                    "download_url": url,
+                    "download_url": mpd_path.as_uri(),
                     "tbr": tbr,
                 }
             _temp = list(best_by_height.values())
