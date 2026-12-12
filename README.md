@@ -98,6 +98,8 @@ The program can automatically extract them from your browser. You can specify wh
 -   `vivaldi`
 -   `safari`
 
+You can also use `--browser file` to read cookies from the project directory. Both Netscape `cookies.txt` and EditThisCookie-style `cookies.json` exports are accepted; JSON exports are converted automatically.
+
 ## Ready to go
 
 You can now run the program, see the examples below. The course will download to `out_dir`.
@@ -125,8 +127,8 @@ options:
   -q, --quality QUALITY
                         Download specific video quality. If the requested quality isn't available, the closest quality
                         will be used. If not specified, the best quality will be downloaded for each lecture
-  -l, --lang LANG       The language to download for captions, specify 'all' to download all captions (Default is
-                        'en')
+  -l, --lang LANG       The language(s) to download for captions. Use 'all' for every language or a comma separated
+                        list such as 'en,ar' (Default is 'en')
   -cd, --concurrent-downloads CONCURRENT_DOWNLOADS
                         The number of maximum concurrent downloads for segments (HLS and DASH, must be a number 1-30)
   --skip-lectures       If specified, lectures won't be downloaded
@@ -225,6 +227,27 @@ options:
     -   `python -m udemy_downloader <Course URL> --chapter "1-3" -q 720`
 -   Download specific chapters with captions:
     -   `python -m udemy_downloader <Course URL> --chapter "1,3" --download-captions`
+-   Download multiple caption languages:
+    -   `python -m udemy_downloader <Course URL> --download-captions --lang "en,ar"`
+-   Download specific lectures within a chapter:
+    -   `python -m udemy_downloader <Course URL> --chapter 2 --lecture "1,3-5"`
+-   Sync a course, downloading only new or changed lectures:
+    -   `python -m udemy_downloader <Course URL> --sync`
+    -   Uses `.sync-manifest.json` in the course directory, respects `--chapter`/`--lecture`, and never stores the bearer token.
+-   Preview a run without downloading course files:
+    -   `python -m udemy_downloader <Course URL> --dry-run`
+    -   Does not require aria2, ffmpeg or yt-dlp.
+-   Load defaults from a YAML config file:
+    -   `python -m udemy_downloader <Course URL> --config udemy-downloader.yaml`
+    -   See `udemy-downloader.yaml.example`; values set on the command line win.
+-   Save videos in MKV:
+    -   `python -m udemy_downloader <Course URL> --mkv`
+-   Zip the course after download:
+    -   `python -m udemy_downloader <Course URL> --zip`
+    -   Skips re-zipping when the archive is newer than the sync manifest and is disabled during `--dry-run`.
+-   Tune API timeout and retries:
+    -   `python -m udemy_downloader <Course URL> --request-timeout 180 --max-retries 15`
+    -   Defaults are 120 seconds and 10 retries.
 
 # Support
 
