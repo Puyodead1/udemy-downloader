@@ -63,7 +63,13 @@ class Session(object):
         return r
 
     def set_cookiejar(self, cookiejar: CookieJar):
-        self._session.cookies.update(cookiejar)
+        # curl_cffi accepts a dict or a RequestsCookieJar; copying cookie by
+        # cookie preserves the original domain and path instead of flattening
+        # every cookie onto the current host
+        for cookie in cookiejar:
+            self._session.cookies.set(
+                cookie.name, cookie.value, domain=cookie.domain, path=cookie.path
+            )
 
     def terminate(self):
         self._session.close()
