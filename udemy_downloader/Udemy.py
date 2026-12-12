@@ -1,3 +1,4 @@
+import functools
 import html
 import json
 import logging
@@ -75,6 +76,24 @@ HEIGHT_TO_WIDTH = {
     "360": "640",
     "240": "426",
 }
+
+
+def _restore_cwd(func):
+    """Restore the working directory after a method returns or raises.
+
+    Segment processing chdirs into the chapter directory; without this guard,
+    an unexpected exception leaves the whole process running from the wrong
+    directory, corrupting every later relative path."""
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        original_cwd = Path.cwd()
+        try:
+            return func(self, *args, **kwargs)
+        finally:
+            os.chdir(original_cwd)
+
+    return wrapper
 
 
 class Udemy:
@@ -1564,6 +1583,7 @@ class Udemy:
                 self.logger.error("      > Missing sources for lecture %s", lecture.get("lecture_title"))
                 return False
 
+    @_restore_cwd
     def handle_segments(
         self,
         url: str,
