@@ -43,6 +43,7 @@ from udemy_downloader.constants import (
     ROLE_PLAY_URL,
     SUBSCRIPTION_COURSES_URL,
 )
+from udemy_downloader.packaging import zip_course_dir
 from udemy_downloader.Session import Session
 from udemy_downloader.UdemyAuth import UdemyAuth
 from udemy_downloader.utils import (
@@ -107,6 +108,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        zip_course: bool = False,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -164,6 +166,7 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.zip_course = zip_course
         self.device = None
 
         # Process the chapter filter
@@ -1327,6 +1330,14 @@ class Udemy:
                                 ) as f:
                                     f.write(content)
 
+
+        if self.zip_course and not getattr(self, "dry_run", False):
+            try:
+                zip_course_dir(course_dir)
+            except Exception:
+                self.logger.exception("> Failed to zip the course directory")
+        elif self.zip_course:
+            self.logger.info("[DRY RUN] Would zip the course directory")
 
         self.log_summary()
 
