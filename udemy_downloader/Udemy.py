@@ -107,6 +107,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        mkv: bool = False,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -164,6 +165,8 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.mkv = mkv
+        self.vid_ext = ".mkv" if mkv else ".mp4"
         self.device = None
 
         # Process the chapter filter
@@ -1156,7 +1159,9 @@ class Udemy:
                 parsed_lecture = self._parse_lecture(lecture)
 
                 lecture_extension = parsed_lecture.get("extension")
-                extension = "mp4"  # video lectures dont have an extension property, so we assume its mp4
+                # video lectures don't have an extension property, so use the
+                # configured container
+                extension = self.vid_ext.lstrip(".")
                 if lecture_extension != None:
                     # if the lecture extension property isnt none, set the extension to the lecture extension
                     extension = lecture_extension
@@ -1512,8 +1517,8 @@ class Udemy:
                         url = source.get("download_url")
                         source_type = source.get("type")
                         if source_type == "hls":
-                            temp_filepath = str(lecture_path).replace(
-                                ".mp4", ".%(ext)s"
+                            temp_filepath = (
+                                str(lecture_path).rsplit(".", 1)[0] + ".%(ext)s"
                             )
                             cmd = [
                                 "yt-dlp",
@@ -1525,6 +1530,7 @@ class Udemy:
                                 "aria2c",
                                 "--downloader-args",
                                 'aria2c:"--disable-ipv6"',
+                                *(["--remux-video", "mkv"] if self.mkv else []),
                                 "-o",
                                 f"{temp_filepath}",
                                 f"{url}",
@@ -1549,6 +1555,8 @@ class Udemy:
                             self.logger.debug(
                                 f"      > Download return code: {ret_code}"
                             )
+                            if self.mkv:
+                                self._remux_to_mkv(lecture_path)
                             if self.use_h265:
                                 self.encode_h265(lecture_path)
                             return True
@@ -1564,6 +1572,29 @@ class Udemy:
                 self.logger.error("      > Missing sources for lecture %s", lecture.get("lecture_title"))
                 return False
 
+    def _remux_to_mkv(self, path: Path):
+        """Remux a downloaded file into Matroska without re-encoding."""
+        path = Path(path)
+        temp_path = path.with_name(path.stem + ".remux.mkv")
+        command = self._ffmpeg_prefix() + [
+            "-y",
+            "-i",
+            str(path),
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+            str(temp_path),
+        ]
+        self.logger.info("      > Remuxing to MKV...")
+        process = subprocess.Popen(command)
+        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
+        log_subprocess_output("FFMPEG-STDERR", process.stderr)
+        if process.wait() != 0:
+            temp_path.unlink(missing_ok=True)
+            raise Exception("Remuxing to MKV returned a non-zero exit code")
+        os.replace(temp_path, path)
+
     def handle_segments(
         self,
         url: str,
@@ -1577,7 +1608,7 @@ class Udemy:
 
         video_filepath_enc = lecture_id + ".encrypted.mp4"
         audio_filepath_enc = lecture_id + ".encrypted.m4a"
-        temp_output_path = chapter_dir / (lecture_id + ".mp4")
+        temp_output_path = chapter_dir / (lecture_id + self.vid_ext)
 
         self.logger.info("> Downloading Lecture Tracks...")
         args = [
@@ -1732,7 +1763,7 @@ class Udemy:
             command += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
         return command
 
-    def _h265_args(self):
+    def _h265_args(self, output_path=None):
         """ffmpeg video encoder arguments for h265 with libx265 or hevc_nvenc"""
         if self.use_nvenc:
             # nvenc has no crf, its equivalent is constant quality (-cq) in vbr mode with no bitrate cap
@@ -1750,8 +1781,11 @@ class Udemy:
             ]
         else:
             encoder = ["-c:v", "libx265", "-crf", str(self.h265_crf), "-preset", self.h265_preset]
-        # hvc1 lets apple players (quicktime, safari) play the file
-        return [*encoder, "-tag:v", "hvc1"]
+        # hvc1 lets apple players (quicktime, safari) play the file; the tag
+        # is only valid in mp4, not in matroska
+        if output_path is None or not str(output_path).lower().endswith(".mkv"):
+            encoder += ["-tag:v", "hvc1"]
+        return encoder
 
     def encode_h265(self, path: Path):
         """Re-encode a downloaded video to h265 in place, keeping the original if encoding fails"""
@@ -1761,11 +1795,11 @@ class Udemy:
             "-y",
             "-i",
             str(path),
-            *self._h265_args(),
+            *self._h265_args(path),
             "-c:a",
             "copy",
             "-f",
-            "mp4",
+            "matroska" if path.suffix.lower() == ".mkv" else "mp4",
             "-metadata",
             FFMPEG_COMMENT,
             str(tmp_path),
@@ -1802,7 +1836,7 @@ class Udemy:
         if audio_filepath is not None:
             command += [*decryption_arg, "-i", str(audio_filepath)]
         if self.use_h265:
-            command += [*self._h265_args(), "-c:a", "copy"]
+            command += [*self._h265_args(output_path), "-c:a", "copy"]
         else:
             command += ["-c", "copy"]
         command += [

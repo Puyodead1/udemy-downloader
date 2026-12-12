@@ -166,6 +166,12 @@ def main():
         help="If specified, videos will be encoded with the H.265 codec",
     )
     parser.add_argument(
+        "--mkv",
+        dest="mkv",
+        action="store_true",
+        help="Save videos in the MKV container instead of MP4",
+    )
+    parser.add_argument(
         "--h265-crf",
         dest="h265_crf",
         type=int_in_range(0, 51),
