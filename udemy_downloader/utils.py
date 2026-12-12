@@ -341,3 +341,32 @@ def parse_chapter_filter(chapter_str: str):
             except ValueError:
                 raise ValueError(f"invalid chapter number '{part}', expected e.g. '1,3-5,7'")
     return chapters
+
+
+def parse_lecture_filter(lecture_str: str):
+    """
+    Given a string like "1,3-5,7", return a set of lecture object indices.
+
+    Raises ValueError describing the first invalid part.
+    """
+    lectures = set()
+    for part in lecture_str.split(","):
+        part = part.strip()
+        if "-" in part:
+            try:
+                start, end = (int(x.strip()) for x in part.split("-"))
+            except ValueError:
+                raise ValueError(f"invalid lecture range '{part}', expected e.g. '3-5'")
+            if start > end:
+                raise ValueError(
+                    f"invalid lecture range '{part}', the start is after the end"
+                )
+            lectures.update(range(start, end + 1))
+        else:
+            try:
+                lectures.add(int(part))
+            except ValueError:
+                raise ValueError(
+                    f"invalid lecture number '{part}', expected e.g. '1,3-5,7'"
+                )
+    return lectures

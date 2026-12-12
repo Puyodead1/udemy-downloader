@@ -7,7 +7,7 @@ import yaml
 
 from udemy_downloader.constants import NVENC_PRESETS, X265_PRESETS
 from udemy_downloader.Udemy import Udemy
-from udemy_downloader.utils import parse_chapter_filter
+from udemy_downloader.utils import parse_chapter_filter, parse_lecture_filter
 
 
 def int_in_range(minimum: int, maximum: int):
@@ -50,6 +50,14 @@ def _load_config(config_path: Path) -> dict:
         print(f"[udemy-downloader] WARNING: Failed to load {config_path}: {error}")
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def lecture_filter(value: str):
+    try:
+        parse_lecture_filter(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error))
+    return value
 
 
 def main():
@@ -232,6 +240,12 @@ def main():
         dest="dry_run",
         action="store_true",
         help="Show what would be downloaded, renamed or written without downloading course files",
+    )
+    parser.add_argument(
+        "--lecture",
+        dest="lecture_filter_raw",
+        type=lecture_filter,
+        help="Download specific lectures within each selected chapter. Uses the same syntax as --chapter.",
     )
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
