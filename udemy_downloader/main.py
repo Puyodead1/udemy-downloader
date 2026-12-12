@@ -52,7 +52,7 @@ def main():
     auth.add_argument(
         "--browser",
         dest="browser",
-        help="The browser to extract cookies from, or 'file' to use cookies.txt. Can't be used with --bearer",
+        help="The browser to extract cookies from, or 'file' to use cookies.txt/cookies.json. Can't be used with --bearer",
         choices=["chrome", "firefox", "opera", "edge", "brave", "chromium", "vivaldi", "safari", "file"],
     )
     parser.add_argument(
