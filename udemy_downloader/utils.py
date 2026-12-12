@@ -4,6 +4,7 @@ import os
 import re
 import struct
 import subprocess
+import threading
 from typing import IO
 
 import demoji
@@ -243,6 +244,29 @@ def log_subprocess_output(prefix: str, pipe: IO[bytes]):
         pipe.flush()
 
 
+def run_subprocess(args, log_prefix: str = "PROC", shell: bool = False) -> int:
+    """Run a command, log its output, and return the exit code.
+
+    stderr is drained on a thread: waiting on stdout first can deadlock when
+    the child fills its stderr pipe buffer.
+    """
+    process = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        shell=shell,
+    )
+    stderr_thread = threading.Thread(
+        target=log_subprocess_output,
+        args=(f"{log_prefix}-STDERR", process.stderr),
+        daemon=True,
+    )
+    stderr_thread.start()
+    log_subprocess_output(f"{log_prefix}-STDOUT", process.stdout)
+    stderr_thread.join()
+    return process.wait()
+
+
 def check_for_aria():
     try:
         subprocess.Popen(
@@ -289,6 +313,16 @@ def check_for_ffmpeg():
         return False, None
 
 
+# human-readable hints for the aria2c exit codes we commonly see
+ARIA2_EXIT_HINTS = {
+    1: "unknown error (connection dropped or a malformed/unreachable URL)",
+    2: "the download timed out",
+    22: "HTTP response header was bad or unexpected - the download URL may have expired or is no longer authorized",
+    23: "an error occurred while saving the file (disk full or permission denied)",
+    24: "the download was aborted by a signal",
+}
+
+
 def download_aria(url, file_dir, filename):
     """
     @author Puyodead1
@@ -308,13 +342,18 @@ def download_aria(url, file_dir, filename):
         "--summary-interval=0",
         "--disable-ipv6",
         "--follow-torrent=false",
+        # retry transient network errors inside aria2c instead of failing the
+        # whole download immediately
+        "--max-tries=5",
+        "--retry-wait=10",
     ]
-    process = subprocess.Popen(args)
-    log_subprocess_output("ARIA2-STDOUT", process.stdout)
-    log_subprocess_output("ARIA2-STDERR", process.stderr)
-    ret_code = process.wait()
+    ret_code = run_subprocess(args, log_prefix="ARIA2")
     if ret_code != 0:
-        raise Exception("Return code from the downloader was non-0 (error)")
+        hint = ARIA2_EXIT_HINTS.get(ret_code)
+        message = f"Return code from the downloader was non-0 ({ret_code})"
+        if hint:
+            message += f" ({hint})"
+        raise Exception(message)
     return ret_code
 
 
