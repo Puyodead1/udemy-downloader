@@ -1842,6 +1842,13 @@ class Udemy:
         srt_filepath = lecture_dir / f"{filename_no_ext}.srt"
         is_vtt = caption.get("extension") == "vtt"
 
+        # A zero-byte SRT is a failed conversion, not a completed caption.
+        if is_vtt and srt_filepath.is_file() and srt_filepath.stat().st_size == 0:
+            self.logger.warning(
+                f"    > Found an empty SRT for '{filename}', re-converting..."
+            )
+            srt_filepath.unlink(missing_ok=True)
+
         # vtt captions are converted to srt (and the vtt removed unless --keep-vtt), so check for either
         if filepath.is_file() or (is_vtt and srt_filepath.is_file()):
             self.logger.info("    > Caption '%s' already downloaded." % filename)
@@ -1871,7 +1878,7 @@ class Udemy:
                     self.logger.debug("    > Converting caption to SRT format...")
                     convert(lecture_dir, filename_no_ext)
                     self.logger.debug("    > Caption conversion complete.")
-                    if not self.keep_vtt:
+                    if not self.keep_vtt and filepath.is_file():
                         filepath.unlink()
                 except Exception:
                     self.logger.exception("    > Error converting caption")
