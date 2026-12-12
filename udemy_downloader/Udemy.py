@@ -55,6 +55,7 @@ from udemy_downloader.utils import (
     parse_chapter_filter,
     extract_pssh,
     fix_empty_saiz,
+    truncate_filename,
 )
 from udemy_downloader.vtt_to_srt import convert
 
@@ -441,7 +442,9 @@ class Udemy:
         filename = asset.get("filename")
         entry = {
             "type": asset_type,
-            "filename": "{0:03d} ".format(lecture_counter) + filename,
+            "filename": truncate_filename(
+                "{0:03d} ".format(lecture_counter) + filename
+            ),
             "extension": filename.rsplit(".", 1)[-1] if "." in filename else "",
             "download_url": download_urls.get(url_key, [])[0].get("file"),
             "id": asset.get("id"),
@@ -1160,8 +1163,9 @@ class Udemy:
                 if lecture_extension != None:
                     # if the lecture extension property isnt none, set the extension to the lecture extension
                     extension = lecture_extension
-                lecture_file_name = sanitize_filename(lecture_title + "." + extension)
-                lecture_file_name = deEmojify(lecture_file_name)
+                lecture_file_name = truncate_filename(
+                    deEmojify(sanitize_filename(lecture_title + "." + extension))
+                )
                 lecture_path = chapter_dir / lecture_file_name
 
                 if not self.skip_lectures:
@@ -1377,9 +1381,11 @@ class Udemy:
                     lectures = []
 
                     chapter_index = entry.get("object_index")
-                    chapter_title = "{0:02d} - ".format(
-                        chapter_index
-                    ) + sanitize_filename(entry.get("title"))
+                    chapter_title = truncate_filename(
+                        "{0:02d} - ".format(chapter_index)
+                        + sanitize_filename(entry.get("title")),
+                        120,
+                    )
 
                     if chapter_title not in self.parsed_data["chapters"]:
                         self.parsed_data["chapters"].append(
@@ -1397,9 +1403,11 @@ class Udemy:
                     if len(self.parsed_data["chapters"]) == 0:
                         # dummy chapters to handle lectures without chapters
                         chapter_index = entry.get("object_index")
-                        chapter_title = "{0:02d} - ".format(
-                            chapter_index
-                        ) + sanitize_filename(entry.get("title"))
+                        chapter_title = truncate_filename(
+                            "{0:02d} - ".format(chapter_index)
+                            + sanitize_filename(entry.get("title")),
+                            120,
+                        )
                         if chapter_title not in self.parsed_data["chapters"]:
                             self.parsed_data["chapters"].append(
                                 {
@@ -1416,9 +1424,10 @@ class Udemy:
                         )
 
                         lecture_index = entry.get("object_index")
-                        lecture_title = "{0:03d} ".format(
-                            lecture_counter
-                        ) + sanitize_filename(entry.get("title"))
+                        lecture_title = truncate_filename(
+                            "{0:03d} ".format(lecture_counter)
+                            + sanitize_filename(entry.get("title"))
+                        )
 
                         lectures.append(
                             {
