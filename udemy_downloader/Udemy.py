@@ -44,6 +44,7 @@ from udemy_downloader.constants import (
     SUBSCRIPTION_COURSES_URL,
 )
 from udemy_downloader.Session import Session
+from udemy_downloader.sync import SyncManager
 from udemy_downloader.UdemyAuth import UdemyAuth
 from udemy_downloader.utils import (
     check_for_aria,
@@ -107,6 +108,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        sync: bool = False,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -164,6 +166,7 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.sync = sync
         self.device = None
 
         # Process the chapter filter
@@ -1094,6 +1097,28 @@ class Udemy:
         course_dir = self.download_dir / sanitize_filename(course_name)
         course_dir.mkdir(parents=True, exist_ok=True)
 
+        sync_manager = SyncManager(
+            self.parsed_data,
+            self.download_dir,
+            vid_ext=getattr(self, "vid_ext", ".mp4"),
+            lang=self.lang,
+            download_captions=self.download_captions,
+            download_quizzes=self.download_quizzes,
+            dry_run=getattr(self, "dry_run", False),
+            dry_run_items=getattr(self, "dry_run_items", None),
+            chapter_filter=self.chapter_filter,
+            lecture_filter=getattr(self, "lecture_filter", None),
+        )
+        sync_download_ids = None
+        if self.sync:
+            self.logger.info("> Running in sync mode, analysing course for changes...")
+            to_download = sync_manager.sync_course(course_dir)
+            sync_download_ids = {lecture.get("id") for lecture in to_download}
+            if not sync_download_ids:
+                self.logger.info("> Sync complete, no new or updated lectures found.")
+                sync_manager.save_manifest(course_dir)
+                return
+
         # lecture counts plus everything that failed, reported once processing finishes
         self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
 
@@ -1126,6 +1151,14 @@ class Udemy:
                     # quizzes, practices and role plays are only saved with --download-quizzes
                     if not self.download_quizzes:
                         continue
+                    if (
+                        sync_download_ids is not None
+                        and lecture.get("id") not in sync_download_ids
+                    ):
+                        self.logger.debug(
+                            f"  [SYNC SKIP] {lecture.get('lecture_title')}"
+                        )
+                        continue
                     lecture_title = lecture.get("lecture_title")
                     if (chapter_dir / sanitize_filename(lecture_title + ".html")).is_file():
                         self.logger.info(
@@ -1153,6 +1186,31 @@ class Udemy:
                 # lecture_index = lecture.get("lecture_index")  # this is the raw object index from udemy
 
                 lecture_title = lecture.get("lecture_title")
+
+                lecture_filter = getattr(self, "lecture_filter", None)
+                lecture_index = lecture.get("lecture_index")
+                if (
+                    lecture_filter is not None
+                    and lecture_index is not None
+                    and int(lecture_index) not in lecture_filter
+                ):
+                    self.logger.debug(f"  [FILTER SKIP] {lecture_title}")
+                    continue
+
+                # sync mode: renames handle removed/renumbered lectures before
+                # we decide anything needs downloading
+                if self.sync and sync_manager.try_resolve_numbering_shift(
+                    lecture, chapter_dir, course_dir
+                ):
+                    self.summary["already_present"] += 1
+                    continue
+                if (
+                    sync_download_ids is not None
+                    and lecture.get("id") not in sync_download_ids
+                ):
+                    self.logger.debug(f"  [SYNC SKIP] {lecture_title}")
+                    continue
+
                 parsed_lecture = self._parse_lecture(lecture)
 
                 lecture_extension = parsed_lecture.get("extension")
@@ -1207,6 +1265,12 @@ class Udemy:
                             parsed_lecture, lecture_path, chapter_dir
                         ):
                             self.summary["downloaded"] += 1
+                            if self.sync:
+                                sync_manager.update_manifest_lecture(
+                                    course_dir,
+                                    parsed_lecture.get("id"),
+                                    str(lecture_path),
+                                )
                         else:
                             self.summary["failed"].append(lecture_title)
 
@@ -1328,6 +1392,9 @@ class Udemy:
                                     f.write(content)
 
 
+        if self.sync:
+            sync_manager.save_manifest(course_dir)
+
         self.log_summary()
 
     def log_summary(self):
@@ -1420,6 +1487,7 @@ class Udemy:
                             lecture_counter
                         ) + sanitize_filename(entry.get("title"))
 
+                        asset = entry.get("asset") or {}
                         lectures.append(
                             {
                                 "index": lecture_counter,
@@ -1428,6 +1496,12 @@ class Udemy:
                                 "_class": entry.get("_class"),
                                 "id": lecture_id,
                                 "data": entry,
+                                # sync metadata, persisted in .sync-manifest.json
+                                "asset_id": asset.get("id"),
+                                "api_duration_sec": asset.get("time_estimation"),
+                                "has_captions": bool(asset.get("captions")),
+                                "local_duration_sec": None,
+                                "local_path": None,
                             }
                         )
                     else:
