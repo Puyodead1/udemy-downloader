@@ -235,6 +235,21 @@ def deEmojify(inputStr: str):
     return demoji.replace(inputStr, "")
 
 
+def truncate_filename(filename: str, max_length: int = 180) -> str:
+    """Shorten a filename component while keeping its extension.
+
+    Windows paths longer than ~260 characters fail with cryptic OS errors.
+    """
+    filename = str(filename)
+    if len(filename) <= max_length:
+        return filename
+    stem, dot, extension = filename.rpartition(".")
+    if dot and len(extension) <= 20:
+        keep = max(1, max_length - len(extension) - 1)
+        return stem[:keep].rstrip() + "." + extension
+    return filename[:max_length].rstrip()
+
+
 # from https://stackoverflow.com/a/21978778/9785713
 def log_subprocess_output(prefix: str, pipe: IO[bytes]):
     if pipe:
