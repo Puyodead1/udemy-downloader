@@ -67,7 +67,7 @@ def main():
         "--lang",
         dest="lang",
         type=str,
-        help="The language to download for captions, specify 'all' to download all captions (Default is 'en')",
+        help="The language(s) to download for captions. Use 'all' for every language or a comma separated list such as 'en,ar' (Default is 'en')",
     )
     parser.add_argument(
         "-cd",
