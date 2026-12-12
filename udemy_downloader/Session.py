@@ -14,8 +14,9 @@ RETRY_STATUSES = (429, 500, 502, 503, 504)
 
 class Session(object):
     def __init__(self, headers=None, timeout=120, max_retries=10):
-        # impersonate a real browser's TLS fingerprint to get past Cloudflare
-        self._session = requests.Session(impersonate="chrome120")
+        # impersonate the newest Chrome profile curl_cffi ships; Cloudflare
+        # challenges old pinned fingerprints such as chrome120
+        self._session = requests.Session(impersonate="chrome")
         headers = dict(HEADERS if headers is None else headers)
         # the impersonated browser supplies its own User-Agent
         headers.pop("User-Agent", None)
