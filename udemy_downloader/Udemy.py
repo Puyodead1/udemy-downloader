@@ -21,6 +21,7 @@ from curl_cffi import requests
 from pathvalidate import sanitize_filename
 from pywidevine.cdm import Cdm
 from pywidevine.device import Device
+from tqdm import tqdm
 
 from udemy_downloader.constants import (
     COLLECTION_URL,
@@ -1097,6 +1098,14 @@ class Udemy:
         # lecture counts plus everything that failed, reported once processing finishes
         self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
 
+        progress = tqdm(
+            total=total_lectures,
+            unit="lecture",
+            desc="Course Progress",
+            dynamic_ncols=True,
+            disable=getattr(self, "dry_run", False),
+        )
+
         for chapter in self.parsed_data.get("chapters"):
             chapter_title: str = chapter.get("chapter_title")
             chapter_index = chapter.get("chapter_index")
@@ -1120,6 +1129,9 @@ class Udemy:
             )
 
             for lecture in chapter.get("lectures"):
+                # advancing at the start keeps the count correct for every
+                # skip/continue path below
+                progress.update(1)
                 clazz = lecture.get("_class")
 
                 if clazz in ("quiz", "practice", "role-play"):
@@ -1327,6 +1339,8 @@ class Udemy:
                                 ) as f:
                                     f.write(content)
 
+
+        progress.close()
 
         self.log_summary()
 
