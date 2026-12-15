@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 
-from udemy_downloader.constants import NVENC_PRESETS, X265_PRESETS
+from udemy_downloader.constants import NVENC_PRESETS, QSV_PRESETS, X265_PRESETS
 from udemy_downloader.Udemy import Udemy
 from udemy_downloader.utils import parse_chapter_filter
 
@@ -186,6 +186,12 @@ def main():
         help="Encode H.265 with NVIDIA hardware encoding (implies --use-h265). Only works if you have a supported NVIDIA GPU and ffmpeg with nvenc support",
     )
     parser.add_argument(
+        "--use-qsv",
+        dest="use_qsv",
+        action="store_true",
+        help="Encode H.265 with Intel Quick Sync Video (implies --use-h265). Requires FFmpeg with hevc_qsv support and an accessible Intel GPU",
+    )
+    parser.add_argument(
         "--out",
         "-o",
         dest="out",
@@ -210,7 +216,9 @@ def main():
     args = parser.parse_args()
 
     # the encoders accept different preset names
-    valid_presets = NVENC_PRESETS if args.use_nvenc else X265_PRESETS
+    if args.use_nvenc and args.use_qsv:
+        parser.error("--use-nvenc and --use-qsv cannot be used together")
+    valid_presets = NVENC_PRESETS if args.use_nvenc else QSV_PRESETS if args.use_qsv else X265_PRESETS
     if args.h265_preset not in valid_presets:
         if args.h265_preset in NVENC_PRESETS:
             reason = "is an NVENC preset, use it with --use-nvenc"

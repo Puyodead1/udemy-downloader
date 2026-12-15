@@ -41,6 +41,7 @@ FFMPEG_COMMENT = "comment=Downloaded with Udemy-Downloader by Puyodead1 (https:/
 
 # libx265 presets, fastest to slowest
 X265_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"]
+QSV_PRESETS = ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"]
 # hevc_nvenc has its own preset names, so x265 names are mapped to the closest one and nvenc's own names pass through
 NVENC_PRESETS = {
     "ultrafast": "p1",
