@@ -208,6 +208,12 @@ def _main():
         help="Encode H.265 with Intel Quick Sync Video (implies --use-h265). Requires FFmpeg with hevc_qsv support and an accessible Intel GPU",
     )
     parser.add_argument(
+        "--encode-workers",
+        dest="encode_workers",
+        type=int,
+        help="Number of H.265 encodes to run at once in the background. Default is 2 with --use-qsv, otherwise 1",
+    )
+    parser.add_argument(
         "--out",
         "-o",
         dest="out",
@@ -230,6 +236,9 @@ def _main():
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
     args = parser.parse_args()
+
+    if args.encode_workers is not None and args.encode_workers < 1:
+        parser.error(f"argument --encode-workers: must be at least 1, got {args.encode_workers}")
 
     # the encoders accept different preset names
     if args.use_nvenc and args.use_qsv:
