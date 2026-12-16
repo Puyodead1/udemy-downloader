@@ -247,13 +247,33 @@ class Udemy:
         self.logger.addHandler(file_handler)
 
     def pre_check(self):
-        is_aria_installed = check_for_aria()
+        # --info only prints course metadata, so missing external binaries
+        # must not block it
+        if self.info:
+            self.logger.debug("Skipping external dependency checks in info mode.")
+            return
+
+        # practice assets are downloaded with aria2, so quizzes count too
+        needs_aria2 = (
+            not self.skip_lectures
+            or self.download_assets
+            or self.download_captions
+            or self.download_quizzes
+        )
+        needs_ffmpeg = not self.skip_lectures
+
+        if needs_aria2:
+            if not check_for_aria():
+                self.logger.fatal("> Failed to find Aria2c!")
+                sys.exit(1)
+        else:
+            self.logger.debug("Aria2c is not required for this run.")
+
+        if not needs_ffmpeg:
+            self.logger.debug("FFmpeg is not required for this run.")
+            return
+
         is_ffmpeg_installed, ffmpeg_version = check_for_ffmpeg()
-
-        if not is_aria_installed:
-            self.logger.fatal("> Failed to find Aria2c!")
-            sys.exit(1)
-
         if not is_ffmpeg_installed:
             self.logger.fatal("> Failed to find FFmpeg!")
             sys.exit(1)
