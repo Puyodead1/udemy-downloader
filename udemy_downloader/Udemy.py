@@ -1656,12 +1656,15 @@ class Udemy:
                             if self.mkv:
                                 if self.use_h265:
                                     # one ffmpeg pass straight to Matroska; a
-                                    # separate remux first would be redundant
-                                    self.encode_h265(download_path, lecture_path)
-                                else:
-                                    self._remux_to_mkv(
+                                    # separate remux first would be redundant.
+                                    # A failed encode returns False so the
+                                    # lecture is retried on the next run
+                                    return self.encode_h265(
                                         download_path, lecture_path
                                     )
+                                self._remux_to_mkv(
+                                    download_path, lecture_path
+                                )
                                 return True
                             if self.use_h265:
                                 self.encode_h265(lecture_path)
@@ -1683,7 +1686,7 @@ class Udemy:
         path = Path(path)
         output_path = Path(output_path)
         temp_path = path.with_name(path.stem + ".remux.mkv")
-        command = self._ffmpeg_prefix() + [
+        command = [
             "-y",
             "-i",
             str(path),
@@ -1700,10 +1703,8 @@ class Udemy:
             str(temp_path),
         ]
         self.logger.info("      > Remuxing to MKV...")
-        process = subprocess.Popen(command)
-        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
-        log_subprocess_output("FFMPEG-STDERR", process.stderr)
-        if process.wait() != 0:
+        # a stream copy never needs GPU decoding, so skip the hwaccel prefix
+        if self._run_ffmpeg(command, hwaccel=False) != 0:
             temp_path.unlink(missing_ok=True)
             raise Exception("Remuxing to MKV returned a non-zero exit code")
         os.replace(temp_path, output_path)
