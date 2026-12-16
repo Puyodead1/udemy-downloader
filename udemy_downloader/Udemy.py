@@ -1525,14 +1525,17 @@ class Udemy:
                         )
                         lectures.append(
                             {
-                                # display-only position; the lecture counter is
-                                # not advanced, so following lectures keep
-                                # their existing numbers and files
+                                # display-only position: the number of the
+                                # lecture that follows, so an assignment sorts
+                                # next to where it occurs in the chapter
                                 "index": lecture_counter + 1,
                                 "lecture_index": entry.get("object_index"),
-                                "lecture_title": sanitize_filename(
-                                    entry.get("title")
-                                ),
+                                # numbered like "<next lecture>a" so the file
+                                # sorts right before that lecture without
+                                # taking its number
+                                "lecture_title": "{0:03d}a ".format(
+                                    lecture_counter + 1
+                                ) + sanitize_filename(entry.get("title")),
                                 "_class": "assignment",
                                 "id": lecture_id,
                                 "data": entry,
