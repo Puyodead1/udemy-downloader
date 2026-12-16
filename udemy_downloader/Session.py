@@ -10,11 +10,12 @@ logger = logging.getLogger(LOGGER_NAME)
 
 # status codes worth retrying: rate limits and transient server errors
 RETRY_STATUSES = (429, 500, 502, 503, 504)
-# keep the worst case bounded: a few attempts, a capped per-wait backoff,
-# and a deadline so one dead request cannot stall the whole run
+# keep the worst case bounded: at most 5 attempts, a capped per-wait backoff,
+# and a deadline measured from before the first request that covers both the
+# request timeouts and the waits, so one dead request cannot stall the run
 MAX_ATTEMPTS = 5
 MAX_BACKOFF = 30.0
-RETRY_DEADLINE = 90.0
+RETRY_DEADLINE = 120.0
 
 
 class Session(object):
@@ -63,11 +64,19 @@ class Session(object):
         return 1.5 * attempt
 
     def _get(self, url, params=None):
+        deadline = time.monotonic() + RETRY_DEADLINE
         response = None
-        waited = 0.0
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(f"Giving up on {url}: retry deadline exceeded")
+                break
             try:
-                response = self._session.get(url, params=params, timeout=120)
+                # each request gets whatever time is left in the deadline, so
+                # a slow request cannot push the total past it
+                response = self._session.get(
+                    url, params=params, timeout=min(120, remaining)
+                )
             except requests.exceptions.RequestException as error:
                 logger.warning(
                     f"Connection error: {error}, retrying "
@@ -83,13 +92,12 @@ class Session(object):
 
             if attempt >= MAX_ATTEMPTS:
                 break
-            remaining = RETRY_DEADLINE - waited
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 logger.warning(f"Giving up on {url}: retry deadline exceeded")
                 break
             delay = min(self._retry_delay(response, attempt), remaining, MAX_BACKOFF)
             time.sleep(delay)
-            waited += delay
 
         # all retries failed; return the last response if one arrived
         if response is not None:
