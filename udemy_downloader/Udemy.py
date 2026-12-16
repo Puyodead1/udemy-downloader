@@ -1673,6 +1673,19 @@ class Udemy:
             )
         return source
 
+    def _fetch_lecture_json(self, url: str) -> dict:
+        """GET a lecture JSON payload without _get_json's fatal-error path.
+
+        Raises RequestException for request failures and ValueError for
+        non-JSON or unexpected responses, so the refresh helper can log and
+        fall back quietly instead of printing a fatal error and exiting.
+        """
+        response = self.session._get(url)
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("lecture response is not a JSON object")
+        return data
+
     def _refresh_lecture_asset(self, lecture_id) -> Union[dict, None]:
         """Re-fetch a lecture asset from the API to get fresh signed URLs.
 
@@ -1690,15 +1703,17 @@ class Udemy:
             rand=random.randint(0, 100000),
         )
         try:
-            data = self._get_json(url)
-        except SystemExit:
-            # _get_json exits when the request itself fails (network or a
-            # Cloudflare challenge page); refresh the cookies once and retry
+            data = self._fetch_lecture_json(url)
+        except (requests.exceptions.RequestException, ValueError) as error:
+            # the request itself failed (network, or a Cloudflare/login page
+            # that is not JSON); refresh the cookies once and retry
+            self.logger.debug(f"  > Lecture refresh failed: {error}")
             if not self.auth._session.visit(self.portal_name):
                 return None
             try:
-                data = self._get_json(url)
-            except SystemExit:
+                data = self._fetch_lecture_json(url)
+            except (requests.exceptions.RequestException, ValueError) as error:
+                self.logger.debug(f"  > Lecture refresh retry failed: {error}")
                 return None
 
         asset = data.get("asset")
