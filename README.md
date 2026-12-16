@@ -128,7 +128,7 @@ options:
   -l, --lang LANG       The language to download for captions, specify 'all' to download all captions (Default is
                         'en')
   -cd, --concurrent-downloads CONCURRENT_DOWNLOADS
-                        The number of maximum concurrent downloads for segments (HLS and DASH, must be a number 1-30)
+                        The number of maximum concurrent downloads for segments (HLS and DASH, must be a number 1-30, default 8)
   --skip-lectures       If specified, lectures won't be downloaded
   --download-assets     If specified, lecture assets will be downloaded
   --download-captions   If specified, captions will be downloaded

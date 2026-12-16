@@ -80,8 +80,8 @@ def main():
         "--concurrent-downloads",
         dest="concurrent_downloads",
         type=int_in_range(1, 30),
-        help="The number of maximum concurrent downloads for segments (HLS and DASH, must be a number 1-30)",
-        default=1,
+        help="The number of maximum concurrent downloads for segments (HLS and DASH, must be a number 1-30, default 8)",
+        default=8,
     )
     parser.add_argument(
         "--skip-lectures",
