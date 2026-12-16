@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 
 [tool.poetry.dependencies]
-python = ">=3.11,<4.0"
+python = ">=3.11.5,<4.0"
 webvtt-py = "^0.6.0"
 pysrt = "^1.1.2"
 m3u8 = "^6.0.0"
