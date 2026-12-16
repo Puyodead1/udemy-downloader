@@ -11,14 +11,25 @@ def _to_srt_time(timestamp):
 
 
 def convert(directory, filename):
-    index = 0
     vtt_filepath = os.path.join(directory, filename + ".vtt")
     srt_filepath = os.path.join(directory, filename + ".srt")
-    with open(srt_filepath, mode='w', encoding='utf8', errors='ignore') as srt:
-        for caption in WebVTT().read(vtt_filepath):
-            index += 1
-            start = _to_srt_time(caption.start_time)
-            end = _to_srt_time(caption.end_time)
-            srt.write(
-                SubRipItem(index, start, end, html.unescape(
-                    caption.text)).__str__() + "\n")
+    # write to a temporary file first: a failed conversion must not leave a
+    # zero-byte or partially written SRT that later runs treat as complete
+    temp_filepath = srt_filepath + ".tmp"
+    try:
+        with open(temp_filepath, mode="w", encoding="utf8", errors="strict", newline="\n") as srt:
+            index = 0
+            for caption in WebVTT().read(vtt_filepath, encoding="utf-8"):
+                index += 1
+                start = _to_srt_time(caption.start_time)
+                end = _to_srt_time(caption.end_time)
+                srt.write(
+                    SubRipItem(index, start, end, html.unescape(
+                        caption.text)).__str__() + "\n")
+        if os.path.getsize(temp_filepath) == 0:
+            raise ValueError("the VTT contains no captions")
+        os.replace(temp_filepath, srt_filepath)
+    except Exception:
+        if os.path.exists(temp_filepath):
+            os.unlink(temp_filepath)
+        raise

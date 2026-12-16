@@ -2011,10 +2011,23 @@ class Udemy:
         srt_filepath = lecture_dir / f"{filename_no_ext}.srt"
         is_vtt = caption.get("extension") == "vtt"
 
-        # vtt captions are converted to srt (and the vtt removed unless --keep-vtt), so check for either
-        if filepath.is_file() or (is_vtt and srt_filepath.is_file()):
+        # a zero-byte SRT is a failed conversion, not a completed caption;
+        # reconvert it from the VTT, or re-download when the VTT is gone too
+        if is_vtt and srt_filepath.is_file() and srt_filepath.stat().st_size == 0:
+            self.logger.warning(f"    > Found an empty SRT for '{filename}', reconverting...")
+            srt_filepath.unlink(missing_ok=True)
+
+        if is_vtt and srt_filepath.is_file():
             self.logger.info("    > Caption '%s' already downloaded." % filename)
             return True
+        if not is_vtt and filepath.is_file():
+            self.logger.info("    > Caption '%s' already downloaded." % filename)
+            return True
+
+        if is_vtt and filepath.is_file():
+            # the VTT is on disk but its SRT is missing, which means a previous
+            # conversion failed; convert it now instead of re-downloading
+            self.logger.info("    > Caption '%s' was not converted, converting..." % filename)
         else:
             self.logger.info("    >  Downloading caption: '%s'" % filename)
             try:
@@ -2035,16 +2048,21 @@ class Udemy:
                     return self.process_caption(
                         caption, lecture_title, lecture_dir, tries + 1
                     )
-            if is_vtt:
-                try:
-                    self.logger.debug("    > Converting caption to SRT format...")
-                    convert(lecture_dir, filename_no_ext)
-                    self.logger.debug("    > Caption conversion complete.")
-                    if not self.keep_vtt and filepath.is_file():
-                        filepath.unlink()
-                except Exception:
-                    self.logger.exception("    > Error converting caption")
-                    return False
+        if is_vtt:
+            try:
+                self.logger.debug("    > Converting caption to SRT format...")
+                convert(lecture_dir, filename_no_ext)
+                self.logger.debug("    > Caption conversion complete.")
+                if not self.keep_vtt and filepath.is_file():
+                    filepath.unlink()
+            except ValueError as error:
+                # an empty VTT has nothing to convert; keep the VTT so this
+                # caption is not re-downloaded on every run
+                self.logger.warning(f"    > Caption '{filename}' is empty: {error}")
+                return True
+            except Exception:
+                self.logger.exception("    > Error converting caption")
+                return False
             return True
 
     def process_quiz(self, lecture, chapter_dir: Path):
