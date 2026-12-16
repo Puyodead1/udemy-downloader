@@ -1326,7 +1326,10 @@ class Udemy:
                         lang = subtitle.get("language")
                         if lang in requested_languages or self.lang == "all":
                             if not self.process_caption(
-                                subtitle, lecture_title, chapter_dir
+                                subtitle,
+                                lecture_title,
+                                chapter_dir,
+                                lecture=parsed_lecture,
                             ):
                                 self.summary["failed"].append(
                                     f"{lecture_title} (caption: {lang})"
@@ -1632,47 +1635,23 @@ class Udemy:
                             source.get("type"),
                             source.get("height"),
                         )
-                        url = source.get("download_url")
                         source_type = source.get("type")
                         if source_type == "hls":
-                            temp_filepath = str(lecture_path).replace(
-                                ".mp4", ".%(ext)s"
+                            return self._download_hls(
+                                lecture,
+                                sources,
+                                chapter_dir,
+                                lecture_path,
+                                lecture_title,
                             )
-                            cmd = [
-                                "yt-dlp",
-                                "--enable-file-urls",
-                                "--force-generic-extractor",
-                                "--concurrent-fragments",
-                                f"{self.concurrent_downloads}",
-                                # fail instead of silently leaving a gap when a fragment can't be downloaded
-                                "--abort-on-unavailable-fragments",
-                                "-o",
-                                f"{temp_filepath}",
-                                f"{url}",
-                            ]
-                            process = subprocess.Popen(cmd)
-                            log_subprocess_output("YTDLP-STDOUT", process.stdout)
-                            log_subprocess_output("YTDLP-STDERR", process.stderr)
-                            ret_code = process.wait()
-                            if ret_code == 0:
-                                self.logger.info("      > HLS Download success")
-                                if self.use_h265:
-                                    self.encode_h265(lecture_path)
-                                return True
-                            self.logger.error(
-                                f"      > HLS download failed with return code {ret_code}"
-                            )
-                            return False
                         else:
-                            ret_code = download_aria(
-                                url, chapter_dir, lecture_path.name
+                            return self._download_progressive(
+                                lecture,
+                                sources,
+                                chapter_dir,
+                                lecture_path,
+                                lecture_title,
                             )
-                            self.logger.debug(
-                                f"      > Download return code: {ret_code}"
-                            )
-                            if self.use_h265:
-                                self.encode_h265(lecture_path)
-                            return True
                     except Exception:
                         self.logger.exception(">        Error downloading lecture")
                         return False
@@ -1684,6 +1663,184 @@ class Udemy:
             else:
                 self.logger.error("      > Missing sources for lecture %s", lecture.get("lecture_title"))
                 return False
+
+    def _pick_video_source(self, sources: list) -> dict:
+        source = sources[0]  # first index is the best quality
+        if isinstance(self.quality, int):
+            source = min(
+                sources,
+                key=lambda x: abs(int(x.get("height")) - self.quality),
+            )
+        return source
+
+    def _fetch_lecture_json(self, url: str) -> dict:
+        """GET a lecture JSON payload without _get_json's fatal-error path.
+
+        Raises RequestException for request failures and ValueError for
+        non-JSON or unexpected responses, so the refresh helper can log and
+        fall back quietly instead of printing a fatal error and exiting.
+        """
+        response = self.session._get(url)
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("lecture response is not a JSON object")
+        return data
+
+    def _refresh_lecture_asset(self, lecture_id) -> Union[dict, None]:
+        """Re-fetch a lecture asset from the API to get fresh signed URLs.
+
+        Udemy's download URLs are short-lived; they can expire mid-course (for
+        example when the computer sleeps for a long time), which makes every
+        subsequent download fail. Returns fresh sources/subtitles, or None.
+        """
+        if not (lecture_id and self.portal_name and self.course_id and self.session):
+            return None
+
+        url = LECTURE_URL.format(
+            portal_name=self.portal_name,
+            course_id=self.course_id,
+            lecture_id=lecture_id,
+            rand=random.randint(0, 100000),
+        )
+        try:
+            data = self._fetch_lecture_json(url)
+        except (requests.exceptions.RequestException, ValueError) as error:
+            # the request itself failed (network, or a Cloudflare/login page
+            # that is not JSON); refresh the cookies once and retry
+            self.logger.debug(f"  > Lecture refresh failed: {error}")
+            if not self.auth._session.visit(self.portal_name):
+                return None
+            try:
+                data = self._fetch_lecture_json(url)
+            except (requests.exceptions.RequestException, ValueError) as error:
+                self.logger.debug(f"  > Lecture refresh retry failed: {error}")
+                return None
+
+        asset = data.get("asset")
+        if not isinstance(asset, dict):
+            return None
+        stream_urls = asset.get("stream_urls")
+        if isinstance(stream_urls, dict):
+            sources = self._extract_sources(stream_urls.get("Video"), self.skip_hls)
+        else:
+            sources = self._extract_media_sources(asset.get("media_sources"))
+        subtitles = self._extract_subtitles(asset.get("captions"))
+        if not sources and not subtitles:
+            return None
+        return {"sources": sources, "subtitles": subtitles}
+
+    def _download_hls(
+        self,
+        lecture: dict,
+        sources: list,
+        chapter_dir: Path,
+        lecture_path: Path,
+        lecture_title: str,
+    ) -> bool:
+        """Download an HLS lecture, retrying with a freshly-signed URL."""
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            source = self._pick_video_source(sources)
+            url = source.get("download_url")
+            temp_filepath = str(lecture_path).rsplit(".", 1)[0] + ".%(ext)s"
+            cmd = [
+                "yt-dlp",
+                "--enable-file-urls",
+                "--force-generic-extractor",
+                "--concurrent-fragments",
+                f"{self.concurrent_downloads}",
+                # fail instead of silently leaving a gap when a fragment can't be downloaded
+                "--abort-on-unavailable-fragments",
+                "-o",
+                f"{temp_filepath}",
+                f"{url}",
+            ]
+            process = subprocess.Popen(cmd)
+            log_subprocess_output("YTDLP-STDOUT", process.stdout)
+            log_subprocess_output("YTDLP-STDERR", process.stderr)
+            ret_code = process.wait()
+            if ret_code == 0:
+                self.logger.info("      > HLS Download success")
+                if self.use_h265:
+                    self.encode_h265(lecture_path)
+                return True
+            if attempt >= max_attempts:
+                raise Exception(
+                    f"HLS download failed with return code {ret_code}"
+                )
+            self.logger.warning(
+                f"      > HLS download failed with return code {ret_code}, "
+                f"retrying (attempt {attempt + 1}/{max_attempts})..."
+            )
+            fresh = self._refresh_lecture_asset(lecture.get("id"))
+            fresh_hls = [
+                candidate
+                for candidate in (fresh or {}).get("sources", [])
+                if candidate.get("type") == "hls"
+            ]
+            if fresh_hls:
+                # pick the best fresh source, same as the initial quality selection
+                sources = sorted(
+                    fresh_hls, key=lambda x: int(x.get("height") or 0), reverse=True
+                )
+                self.logger.info("      > Got a fresh HLS URL from the API")
+            else:
+                self.logger.warning(
+                    "      > Could not refresh the HLS URL, retrying with the "
+                    "previous one..."
+                )
+            time.sleep(5 * attempt)
+        return False
+
+    def _download_progressive(
+        self,
+        lecture: dict,
+        sources: list,
+        chapter_dir: Path,
+        lecture_path: Path,
+        lecture_title: str,
+    ) -> bool:
+        """Download a progressive lecture, retrying with a freshly-signed URL."""
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            source = self._pick_video_source(sources)
+            url = source.get("download_url")
+            try:
+                ret_code = download_aria(url, chapter_dir, lecture_path.name)
+                self.logger.debug(f"      > Download return code: {ret_code}")
+                if self.use_h265:
+                    self.encode_h265(lecture_path)
+                return True
+            except Exception as error:
+                if attempt >= max_attempts:
+                    raise
+                self.logger.warning(
+                    f"      > Download failed ({error}), retrying "
+                    f"(attempt {attempt + 1}/{max_attempts})..."
+                )
+                fresh = self._refresh_lecture_asset(lecture.get("id"))
+                fresh_progressive = [
+                    candidate
+                    for candidate in (fresh or {}).get("sources", [])
+                    if candidate.get("type") != "hls"
+                ]
+                if fresh_progressive:
+                    # pick the best fresh source, same as the initial quality selection
+                    sources = sorted(
+                        fresh_progressive,
+                        key=lambda x: int(x.get("height") or 0),
+                        reverse=True,
+                    )
+                    self.logger.info(
+                        "      > Got a fresh download URL from the API"
+                    )
+                else:
+                    self.logger.warning(
+                        "      > Could not refresh the download URL, retrying "
+                        "with the previous one..."
+                    )
+                time.sleep(5 * attempt)
+        return False
 
     @_restore_cwd
     def handle_segments(
@@ -1997,7 +2154,14 @@ class Udemy:
 
         return ret_code
 
-    def process_caption(self, caption, lecture_title: str, lecture_dir: Path, tries=0):
+    def process_caption(
+        self,
+        caption,
+        lecture_title: str,
+        lecture_dir: Path,
+        tries=0,
+        lecture: Union[dict, None] = None,
+    ):
         filename = "%s_%s.%s" % (
             sanitize_filename(lecture_title),
             caption.get("language"),
@@ -2041,12 +2205,33 @@ class Udemy:
                         f"    > Error downloading caption: {e}. Exceeded retries, skipping."
                     )
                     return False
+                if tries >= 3:
+                    self.logger.error(
+                        f"    > Error downloading caption: {e}. Exceeded retries, skipping."
+                    )
+                    return False
                 else:
                     self.logger.error(
                         f"    > Error downloading caption: {e}. Will retry {3-tries} more times."
                     )
+                    if lecture is not None:
+                        # caption URLs are signed and expire; get a fresh one
+                        # before retrying
+                        fresh = self._refresh_lecture_asset(lecture.get("id"))
+                        if fresh and fresh.get("subtitles"):
+                            for subtitle in fresh["subtitles"]:
+                                if (
+                                    subtitle.get("language") == caption.get("language")
+                                    and subtitle.get("extension")
+                                    == caption.get("extension")
+                                ):
+                                    caption = {
+                                        **caption,
+                                        "download_url": subtitle["download_url"],
+                                    }
+                                    break
                     return self.process_caption(
-                        caption, lecture_title, lecture_dir, tries + 1
+                        caption, lecture_title, lecture_dir, tries + 1, lecture
                     )
         if is_vtt:
             try:
@@ -2063,7 +2248,7 @@ class Udemy:
             except Exception:
                 self.logger.exception("    > Error converting caption")
                 return False
-            return True
+        return True
 
     def process_quiz(self, lecture, chapter_dir: Path):
         quiz = self._get_quiz_with_info(lecture.get("id"))
