@@ -8,6 +8,15 @@ from udemy_downloader.constants import HEADERS, LOGGER_NAME, VISIT_URL
 
 logger = logging.getLogger(LOGGER_NAME)
 
+# status codes worth retrying: rate limits and transient server errors
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+# keep the worst case bounded: at most 5 attempts, a capped per-wait backoff,
+# and a deadline measured from before the first request that covers both the
+# request timeouts and the waits, so one dead request cannot stall the run
+MAX_ATTEMPTS = 5
+MAX_BACKOFF = 30.0
+RETRY_DEADLINE = 120.0
+
 
 class Session(object):
     def __init__(self, headers=None):
@@ -43,17 +52,59 @@ class Session(object):
         self._headers["Authorization"] = "Bearer {}".format(bearer_token)
         self._headers["X-Udemy-Authorization"] = "Bearer {}".format(bearer_token)
 
+    def _retry_delay(self, response, attempt):
+        # honor Retry-After for rate limits and busy servers when present
+        if response is not None and response.status_code in (429, 503):
+            retry_after = (response.headers or {}).get("Retry-After")
+            if retry_after:
+                try:
+                    return max(1.0, float(retry_after))
+                except ValueError:
+                    pass
+        return 1.5 * attempt
+
     def _get(self, url, params=None):
-        for i in range(10):
-            # a long timeout avoids "Operation timed out after 30002 milliseconds" on slow responses
-            r = self._session.get(url, params=params, timeout=120)
-            if r.status_code not in [502, 503]:
-                if not r.ok:
-                    logger.error(f"Failed request {url}: {r.status_code} {r.reason}")
-                return r
-            logger.warning(f"{r.status_code} {r.reason}, retrying (attempt {i + 1}/10)...")
-            time.sleep(0.8)
-        return r
+        deadline = time.monotonic() + RETRY_DEADLINE
+        response = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(f"Giving up on {url}: retry deadline exceeded")
+                break
+            try:
+                # each request gets whatever time is left in the deadline, so
+                # a slow request cannot push the total past it
+                response = self._session.get(
+                    url, params=params, timeout=min(120, remaining)
+                )
+            except requests.exceptions.RequestException as error:
+                logger.warning(
+                    f"Connection error: {error}, retrying "
+                    f"(attempt {attempt}/{MAX_ATTEMPTS})..."
+                )
+            else:
+                if response.status_code not in RETRY_STATUSES:
+                    if not response.ok:
+                        logger.error(
+                            f"Failed request {url}: {response.status_code} {response.reason}"
+                        )
+                    return response
+
+            if attempt >= MAX_ATTEMPTS:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(f"Giving up on {url}: retry deadline exceeded")
+                break
+            delay = min(self._retry_delay(response, attempt), remaining, MAX_BACKOFF)
+            time.sleep(delay)
+
+        # all retries failed; return the last response if one arrived
+        if response is not None:
+            return response
+        raise requests.exceptions.RequestException(
+            f"Failed to fetch {url} after {MAX_ATTEMPTS} attempts"
+        )
 
     def _post(self, url, data, redirect=True):
         r = self._session.post(url, data=data, allow_redirects=redirect, timeout=120)
