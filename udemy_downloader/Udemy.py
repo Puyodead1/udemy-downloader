@@ -1613,6 +1613,8 @@ class Udemy:
                                 "--force-generic-extractor",
                                 "--concurrent-fragments",
                                 f"{self.concurrent_downloads}",
+                                # fail instead of silently leaving a gap when a fragment can't be downloaded
+                                "--abort-on-unavailable-fragments",
                                 "-o",
                                 f"{temp_filepath}",
                                 f"{url}",
@@ -1681,6 +1683,8 @@ class Udemy:
             "--allow-unplayable-formats",
             "--concurrent-fragments",
             f"{self.concurrent_downloads}",
+            # fail instead of silently leaving a gap when a fragment can't be downloaded
+            "--abort-on-unavailable-fragments",
             "--fixup",
             "never",
             "-k",
