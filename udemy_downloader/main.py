@@ -38,6 +38,16 @@ def chapter_filter(value: str):
 
 
 def main():
+    try:
+        _main()
+    except KeyboardInterrupt:
+        # 130 = 128 + SIGINT(2), the conventional exit code for a Ctrl+C abort;
+        # scripts must not treat an interrupted run as success
+        print("\n[udemy-downloader] INFO: Interrupted by user, exiting.")
+        sys.exit(130)
+
+
+def _main():
     # Windows consoles often use a code page that cannot encode emoji or
     # zero-width characters from lecture titles; replace them instead of crashing.
     for stream in (sys.stdout, sys.stderr):
