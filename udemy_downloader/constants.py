@@ -59,6 +59,7 @@ NVENC_PRESETS = {
 
 CURRICULUM_ITEMS_PARAMS = {
     "fields[lecture]": "title,object_index,created,asset,supplementary_assets,description,download_url",
+    "fields[assignment]": "title,object_index,body,description",
     "fields[quiz]": "title,object_index,type",
     "fields[practice]": "title,object_index",
     "fields[chapter]": "title,object_index",
