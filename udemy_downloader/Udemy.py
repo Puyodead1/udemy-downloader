@@ -1162,6 +1162,25 @@ class Udemy:
                 "asset_id": lecture_data.get("id"),
                 "type": lecture_data.get("type"),
             }
+            # Assignment pages are plain curriculum items without an asset
+            # object. Save the body/description the API exposes as HTML.
+            if lecture.get("_class") == "assignment":
+                body = (
+                    lecture_data.get("body")
+                    or lecture_data.get("description")
+                    or ""
+                )
+                if not isinstance(body, str):
+                    body = json.dumps(body)
+                lecture.update(
+                    {
+                        "html_content": body,
+                        "extension": "html",
+                        "subtitle_count": 0,
+                        "sources_count": 0,
+                        "is_encrypted": False,
+                    }
+                )
 
         return lecture
 
@@ -1514,6 +1533,50 @@ class Udemy:
                             }
                         )
                         chapter_index_counter += 1
+                elif clazz == "assignment":
+                    # assignments are saved as HTML pages, but they must not
+                    # consume lecture numbers or later lectures get renumbered
+                    lecture_id = entry.get("id")
+                    if len(self.parsed_data["chapters"]) == 0:
+                        # dummy chapters to handle items without chapters
+                        chapter_index = entry.get("object_index")
+                        chapter_title = "{0:02d} - ".format(
+                            chapter_index
+                        ) + sanitize_filename(entry.get("title"))
+                        if chapter_title not in self.parsed_data["chapters"]:
+                            self.parsed_data["chapters"].append(
+                                {
+                                    "chapter_title": chapter_title,
+                                    "chapter_id": lecture_id,
+                                    "chapter_index": chapter_index,
+                                    "lectures": [],
+                                }
+                            )
+                            chapter_index_counter += 1
+                    if lecture_id:
+                        self.logger.debug(
+                            f"Processing {position} of {len(course)}"
+                        )
+                        lectures.append(
+                            {
+                                # display-only position: the number of the
+                                # lecture that follows, so an assignment sorts
+                                # next to where it occurs in the chapter
+                                "index": lecture_counter + 1,
+                                "lecture_index": entry.get("object_index"),
+                                # numbered like "<next lecture>a" so the file
+                                # sorts right before that lecture without
+                                # taking its number
+                                "lecture_title": "{0:03d}a ".format(
+                                    lecture_counter + 1
+                                ) + sanitize_filename(entry.get("title")),
+                                "_class": "assignment",
+                                "id": lecture_id,
+                                "data": entry,
+                            }
+                        )
+                    else:
+                        self.logger.debug("Assignment: ID is None, skipping")
                 elif clazz in ("lecture", "quiz", "practice", "role-play"):
                     lecture_counter += 1
                     lecture_id = entry.get("id")
