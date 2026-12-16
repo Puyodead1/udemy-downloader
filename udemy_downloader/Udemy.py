@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import html
 import json
@@ -6,12 +7,14 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
+from urllib.parse import unquote
 
 import browser_cookie3
 import m3u8
@@ -78,6 +81,24 @@ HEIGHT_TO_WIDTH = {
 }
 
 
+def _restore_cwd(func):
+    """Restore the working directory after a method returns or raises.
+
+    Segment processing chdirs into the chapter directory; without this guard,
+    an unexpected exception leaves the whole process running from the wrong
+    directory, corrupting every later relative path."""
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        original_cwd = Path.cwd()
+        try:
+            return func(self, *args, **kwargs)
+        finally:
+            os.chdir(original_cwd)
+
+    return wrapper
+
+
 class Udemy:
     def __init__(
         self,
@@ -101,6 +122,7 @@ class Udemy:
         h265_crf: int,
         h265_preset: str,
         use_nvenc: bool,
+        use_qsv: bool,
         log_level_str: str,
         id_as_course_name: bool,
         out: Union[str, None],
@@ -157,10 +179,11 @@ class Udemy:
         self.course_url = course_url
         self.info = info
         # nvenc only encodes h265 here, so asking for it implies h265
-        self.use_h265 = use_h265 or use_nvenc
+        self.use_h265 = use_h265 or use_nvenc or use_qsv
         self.h265_crf = h265_crf
         self.h265_preset = h265_preset
         self.use_nvenc = use_nvenc
+        self.use_qsv = use_qsv
         self.id_as_course_name = id_as_course_name
         self.assume_yes = assume_yes
         self.out = out
@@ -200,13 +223,23 @@ class Udemy:
         stream.setLevel(self.log_level)
         stream.setFormatter(console_formatter)
 
-        # create a handler for file logging
-        file_handler = logging.FileHandler(self.log_file_path)
+        # create a handler for file logging; utf-8 keeps emoji and non-cp1252
+        # titles from crashing on Windows
+        file_handler = logging.FileHandler(
+            self.log_file_path, encoding="utf-8", errors="replace"
+        )
         file_handler.setFormatter(file_formatter)
 
-        # construct the logger
+        # construct the logger; drop handlers from previous constructions so
+        # repeated instantiation doesn't duplicate every log line
         self.logger = logging.getLogger(LOGGER_NAME)
         self.logger.setLevel(self.log_level)
+        for handler in list(self.logger.handlers):
+            try:
+                handler.close()
+            except Exception:
+                pass
+            self.logger.removeHandler(handler)
         self.logger.addHandler(stream)
         self.logger.addHandler(file_handler)
 
@@ -395,16 +428,32 @@ class Udemy:
     def _get_quiz_with_info(self, quiz_id: str):
         resp = {"_class": None, "_type": None, "contents": None}
         quiz_json = self._get_quiz(quiz_id)
-        is_only_one = len(quiz_json) == 1 and quiz_json[0]["_class"] == "assessment"
-        is_coding_assignment = quiz_json[0]["assessment_type"] == "coding-problem"
 
-        resp["_class"] = quiz_json[0]["_class"]
+        if not quiz_json:
+            # Some "simple-quiz" entries legitimately have no assessments.
+            # Keep the lecture so an empty quiz page is still written.
+            self.logger.warning(
+                f"Quiz {quiz_id} returned no assessments, writing an empty quiz page."
+            )
+            resp["_class"] = "quiz"
+            resp["_type"] = "normal-quiz"
+            resp["contents"] = []
+            return resp
+
+        is_only_one = (
+            len(quiz_json) == 1 and quiz_json[0].get("_class") == "assessment"
+        )
+        is_coding_assignment = (
+            quiz_json[0].get("assessment_type") == "coding-problem"
+        )
+
+        resp["_class"] = quiz_json[0].get("_class")
 
         if is_only_one and is_coding_assignment:
             assignment = quiz_json[0]
-            prompt = assignment["prompt"]
+            prompt = assignment.get("prompt", {})
 
-            resp["_type"] = assignment["assessment_type"]
+            resp["_type"] = assignment.get("assessment_type")
 
             resp["contents"] = {
                 "instructions": self._get_elem_value_or_none(prompt, "instructions"),
@@ -570,7 +619,7 @@ class Udemy:
         _temp = []
 
         # get temp folder
-        temp_path = Path(Path.cwd(), "temp")
+        temp_path = self.home_dir / "temp"
 
         # ensure the folder exists
         temp_path.mkdir(parents=True, exist_ok=True)
@@ -771,10 +820,15 @@ class Udemy:
     def _extract_course(self, response, course_name: str):
         _temp = {}
         if response:
+            course_name = unquote(course_name)
             for entry in response:
                 course_id = str(entry.get("id"))
                 published_title = entry.get("published_title")
-                if course_name in (published_title, course_id):
+                url_slug = (
+                    (entry.get("url") or "").strip("/").rsplit("/", 1)[-1]
+                )
+                title = entry.get("title")
+                if course_name in (published_title, course_id, url_slug, title):
                     _temp = entry
                     break
         return _temp
@@ -1101,6 +1155,18 @@ class Udemy:
         course_dir = self.download_dir / sanitize_filename(course_name)
         course_dir.mkdir(parents=True, exist_ok=True)
 
+        try:
+            free_gb = shutil.disk_usage(self.download_dir).free / (1024 ** 3)
+            if free_gb < 5:
+                self.logger.warning(
+                    f"> Low disk space: only {free_gb:.1f} GB free on the "
+                    "download drive. Downloads may fail if space runs out."
+                )
+            else:
+                self.logger.info(f"> Disk space available: {free_gb:.1f} GB")
+        except OSError as error:
+            self.logger.warning(f"> Could not check free disk space: {error}")
+
         # lecture counts plus everything that failed, reported once processing finishes
         self.summary = {"downloaded": 0, "already_present": 0, "failed": []}
 
@@ -1227,9 +1293,14 @@ class Udemy:
                     self.logger.info(
                         "Processing {} caption(s)...".format(len(subtitles))
                     )
+                    requested_languages = (
+                        [part.strip() for part in self.lang.split(",")]
+                        if self.lang
+                        else []
+                    )
                     for subtitle in subtitles:
                         lang = subtitle.get("language")
-                        if lang == self.lang or self.lang == "all":
+                        if lang in requested_languages or self.lang == "all":
                             if not self.process_caption(
                                 subtitle, lecture_title, chapter_dir
                             ):
@@ -1334,6 +1405,17 @@ class Udemy:
                                 ) as f:
                                     f.write(content)
 
+
+        # playlist/manifest caches are only needed during this run
+        temp_path = self.home_dir / "temp"
+        if temp_path.exists():
+            try:
+                shutil.rmtree(temp_path)
+                self.logger.info("> Cleaned up temporary manifest cache.")
+            except OSError as error:
+                self.logger.warning(
+                    f"> Could not clean up the temp cache: {error}"
+                )
 
         self.log_summary()
 
@@ -1571,6 +1653,7 @@ class Udemy:
                 self.logger.error("      > Missing sources for lecture %s", lecture.get("lecture_title"))
                 return False
 
+    @_restore_cwd
     def handle_segments(
         self,
         url: str,
@@ -1580,6 +1663,11 @@ class Udemy:
         output_path: Path,
         chapter_dir: Path,
     ):
+        # yt-dlp writes its temporary tracks in the chapter directory. Resolve
+        # all paths before changing cwd so FFmpeg does not interpret the final
+        # output path relative to that directory as well.
+        chapter_dir = Path(chapter_dir).resolve()
+        output_path = Path(output_path).resolve()
         os.chdir(chapter_dir)
 
         video_filepath_enc = lecture_id + ".encrypted.mp4"
@@ -1712,8 +1800,11 @@ class Udemy:
                 temp_output_path,
                 key,
             )
-            self.logger.debug("> Merging complete, renaming final file...")
-            temp_output_path.rename(output_path)
+            self.logger.debug("> Merging complete, moving final file into place...")
+            # replace instead of rename: a stale file from a previous run (for
+            # example an older version of a re-uploaded lecture) must not abort
+            # the mux with Windows error 183
+            os.replace(temp_output_path, output_path)
             self.logger.debug("> Cleaning up temporary files...")
             os.remove(video_filepath_enc)
             if has_audio:
@@ -1731,12 +1822,29 @@ class Udemy:
                 except:
                     pass
 
-    def _ffmpeg_prefix(self):
-        """The start of an ffmpeg command: lower priority off windows, and gpu decoding when encoding with nvenc"""
+    def _run_ffmpeg(self, args: list, hwaccel=True):
+        """Run ffmpeg with the prefix and args, and return its exit code"""
+        command = self._ffmpeg_prefix(hwaccel) + args
+        self.logger.debug(" ".join(command))
+        process = subprocess.Popen(command)
+        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
+        log_subprocess_output("FFMPEG-STDERR", process.stderr)
+        ret_code = process.wait()
+        if ret_code != 0 and hwaccel and self.use_h265 and self.use_qsv:
+            # unlike cuda, qsv decoding has no software fallback, and it can't decode every source
+            # (h264 4:4:4, 4:2:2 and 10-bit fail on iris xe)
+            self.logger.warning("      > FFmpeg failed with Quick Sync decoding, retrying with software decoding")
+            return self._run_ffmpeg(args, hwaccel=False)
+        return ret_code
+
+    def _ffmpeg_prefix(self, hwaccel=True):
+        """The start of an ffmpeg command: lower priority off windows, and gpu decoding when encoding with nvenc or qsv"""
         command = [] if os.name == "nt" else ["nice", "-n", "7"]
         command += ["ffmpeg"]
         if self.use_h265 and self.use_nvenc:
             command += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        elif self.use_h265 and self.use_qsv and hwaccel:
+            command += ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
         return command
 
     def _h265_args(self):
@@ -1755,6 +1863,15 @@ class Udemy:
                 "-preset",
                 NVENC_PRESETS[self.h265_preset],
             ]
+        elif self.use_qsv:
+            encoder = [
+                "-c:v",
+                "hevc_qsv",
+                "-global_quality",
+                str(self.h265_crf),
+                "-preset",
+                self.h265_preset,
+            ]
         else:
             encoder = ["-c:v", "libx265", "-crf", str(self.h265_crf), "-preset", self.h265_preset]
         # hvc1 lets apple players (quicktime, safari) play the file
@@ -1763,8 +1880,7 @@ class Udemy:
     def encode_h265(self, path: Path):
         """Re-encode a downloaded video to h265 in place, keeping the original if encoding fails"""
         tmp_path = path.with_name(path.name + ".tmp")
-        command = self._ffmpeg_prefix()
-        command += [
+        command = [
             "-y",
             "-i",
             str(path),
@@ -1778,11 +1894,7 @@ class Udemy:
             str(tmp_path),
         ]
         self.logger.info("      > Encoding to H.265, this might take a minute...")
-        self.logger.debug(" ".join(command))
-        process = subprocess.Popen(command)
-        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
-        log_subprocess_output("FFMPEG-STDERR", process.stderr)
-        ret_code = process.wait()
+        ret_code = self._run_ffmpeg(command)
         if ret_code != 0:
             # the unencoded download is kept, so the lecture still counts as downloaded
             self.logger.error(f"      > Encoding returned non-zero return code {ret_code}, keeping the original")
@@ -1803,8 +1915,7 @@ class Udemy:
         decryption_arg = ["-decryption_key", key] if key is not None else []
 
         # build an argument list instead of a shell string so titles can't inject commands
-        command = self._ffmpeg_prefix()
-        command += ["-y", *decryption_arg, "-i", str(video_filepath)]
+        command = ["-y", *decryption_arg, "-i", str(video_filepath)]
         # audio_filepath is None for silent lectures that only have a video track
         if audio_filepath is not None:
             command += [*decryption_arg, "-i", str(audio_filepath)]
@@ -1825,11 +1936,7 @@ class Udemy:
             str(output_path),
         ]
 
-        self.logger.debug(" ".join(command))
-        process = subprocess.Popen(command)
-        log_subprocess_output("FFMPEG-STDOUT", process.stdout)
-        log_subprocess_output("FFMPEG-STDERR", process.stderr)
-        ret_code = process.wait()
+        ret_code = self._run_ffmpeg(command)
         if ret_code != 0:
             raise Exception("Muxing returned a non-zero exit code")
 
@@ -1878,7 +1985,7 @@ class Udemy:
                     self.logger.debug("    > Converting caption to SRT format...")
                     convert(lecture_dir, filename_no_ext)
                     self.logger.debug("    > Caption conversion complete.")
-                    if not self.keep_vtt:
+                    if not self.keep_vtt and filepath.is_file():
                         filepath.unlink()
                 except Exception:
                     self.logger.exception("    > Error converting caption")
