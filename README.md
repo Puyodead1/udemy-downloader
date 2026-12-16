@@ -109,8 +109,9 @@ usage: __main__.py [-h] [-b BEARER_TOKEN] [-q QUALITY] [-l LANG] [-cd CONCURRENT
                    [--download-assets] [--download-captions] [--download-quizzes] [--keep-vtt] [--skip-hls] [--info]
                    [--id-as-course-name] [-sc] [--save-to-file] [--load-from-file] [--log-level LOG_LEVEL]
                    [--browser {chrome,firefox,opera,edge,brave,chromium,vivaldi,safari,file}] [--use-h265]
-                   [--h265-crf H265_CRF] [--h265-preset H265_PRESET] [--use-nvenc] [--use-qsv] [--out OUT]
-                   [--continue-lecture-numbers] [--chapter CHAPTER_FILTER_RAW] [--device DEVICE]
+                   [--h265-crf H265_CRF] [--h265-preset H265_PRESET] [--use-nvenc] [--use-qsv]
+                   [--encode-workers ENCODE_WORKERS] [--out OUT] [--continue-lecture-numbers]
+                   [--chapter CHAPTER_FILTER_RAW] [--device DEVICE]
                    course_url
 
 Udemy Downloader
@@ -159,6 +160,9 @@ options:
                         NVIDIA GPU and ffmpeg with nvenc support
   --use-qsv             Encode H.265 with Intel Quick Sync Video (implies --use-h265). Requires FFmpeg with hevc_qsv
                         support and an accessible Intel GPU
+  --encode-workers ENCODE_WORKERS
+                        Number of H.265 encodes to run at once in the background. Default is 2 with --use-qsv,
+                        otherwise 1
   --out, -o OUT         Set the path to the output directory
   --continue-lecture-numbers, -n
                         Use continuous lecture numbering instead of per-chapter

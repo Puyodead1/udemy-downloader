@@ -10,8 +10,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
@@ -133,6 +135,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        encode_workers: Union[int, None] = None,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -187,6 +190,8 @@ class Udemy:
         self.h265_preset = h265_preset
         self.use_nvenc = use_nvenc
         self.use_qsv = use_qsv
+        # one qsv encode leaves the gpu partly idle; libx265 already uses every core and nvenc is untested
+        self.encode_workers = encode_workers or (2 if use_qsv else 1)
         self.id_as_course_name = id_as_course_name
         self.assume_yes = assume_yes
         self.out = out
@@ -277,6 +282,10 @@ class Udemy:
         if not is_ffmpeg_installed:
             self.logger.fatal("> Failed to find FFmpeg!")
             sys.exit(1)
+
+        # resume finds the downloads an earlier run left in h264 with ffprobe
+        if self.use_h265 and not shutil.which("ffprobe"):
+            self.logger.warning("> FFprobe not found: lectures an earlier run left in H.264 won't be encoded")
 
         # ffmpeg version check, 5.0+ is required
         match = re.search(r"ffmpeg version (\d+)\.(\d+)", ffmpeg_version or "")
@@ -1166,6 +1175,49 @@ class Udemy:
         return lecture
 
     def process_parsed_content(self):
+        # h265 encodes run in the background while the next lectures download
+        self.encoder = ThreadPoolExecutor(max_workers=self.encode_workers) if self.use_h265 else None
+        self.encodes = []
+        self.encode_processes = set()
+        self.stopping = threading.Event()
+        try:
+            self._process_parsed_content()
+        except KeyboardInterrupt:
+            self.stop_encodes()
+            raise
+        finally:
+            # also after an error, so the lectures downloaded so far still get encoded
+            self.wait_for_encodes()
+        self.log_summary()
+
+    def wait_for_encodes(self):
+        """Wait until the queued h265 encodes are done, ctrl+c stops them instead"""
+        if not self.encoder:
+            return
+        try:
+            unfinished = sum(not encode.done() for encode in self.encodes)
+            if unfinished and not self.stopping.is_set():
+                self.logger.info("> Waiting for %d H.265 encode(s) to finish...", unfinished)
+            # done() instead of wait(self.encodes): wait() never counts futures cancelled by
+            # shutdown(cancel_futures=True) as done. the timeout lets ctrl+c through on windows
+            while pending := [encode for encode in self.encodes if not encode.done()]:
+                wait(pending, timeout=1)
+        except KeyboardInterrupt:
+            self.stop_encodes()
+            raise
+        self.encoder.shutdown()
+
+    def stop_encodes(self):
+        """Drop the queued h265 encodes and stop the running ones. Their files stay h264 and the next run encodes them"""
+        if not self.encoder:
+            return
+        self.stopping.set()
+        self.encoder.shutdown(wait=False, cancel_futures=True)
+        # kill: terminate's sigterm lets ffmpeg flush its encoder first, and the output is deleted anyway
+        for process in list(self.encode_processes):
+            process.kill()
+
+    def _process_parsed_content(self):
         total_chapters = self.parsed_data.get("total_chapters")
         total_lectures = self.parsed_data.get("total_lectures")
         self.logger.info(f"Chapter(s) ({total_chapters})")
@@ -1273,6 +1325,9 @@ class Udemy:
                             % lecture_title
                         )
                         self.summary["already_present"] += 1
+                        # a stopped run can leave downloads whose queued encode never ran
+                        if self.encoder and extension == "mp4" and self.video_codec(lecture_path) not in (None, "hevc"):
+                            self.queue_encode(lecture_path)
                     else:
                         # Check if the file is an html file
                         if extension == "html":
@@ -1361,8 +1416,6 @@ class Udemy:
                 self.logger.warning(
                     f"> Could not clean up the temp cache: {error}"
                 )
-
-        self.log_summary()
 
     def _process_asset(self, asset, lecture_title: str, chapter_dir: Path):
         asset_type = asset.get("type")
@@ -1598,7 +1651,7 @@ class Udemy:
                 self.logger.info(
                     f"      > Lecture '{lecture_title}' has DRM, attempting to download. Selected quality: {source.get('height')}"
                 )
-                return self.handle_segments(
+                ok = self.handle_segments(
                     source.get("download_url"),
                     source.get("format_id"),
                     str(lecture_id),
@@ -1606,6 +1659,9 @@ class Udemy:
                     lecture_path,
                     chapter_dir,
                 )
+                if ok and self.use_h265:
+                    self.queue_encode(lecture_path)
+                return ok
             else:
                 self.logger.info(
                     f"      > Lecture '{lecture_title}' is missing media links"
@@ -1657,7 +1713,7 @@ class Udemy:
                             if ret_code == 0:
                                 self.logger.info("      > HLS Download success")
                                 if self.use_h265:
-                                    self.encode_h265(lecture_path)
+                                    self.queue_encode(lecture_path)
                                 return True
                             self.logger.error(
                                 f"      > HLS download failed with return code {ret_code}"
@@ -1671,7 +1727,7 @@ class Udemy:
                                 f"      > Download return code: {ret_code}"
                             )
                             if self.use_h265:
-                                self.encode_h265(lecture_path)
+                                self.queue_encode(lecture_path)
                             return True
                     except Exception:
                         self.logger.exception(">        Error downloading lecture")
@@ -1874,19 +1930,30 @@ class Udemy:
         finally:
             self.cdm.close(session_id)
 
-    def _run_ffmpeg(self, args: list, hwaccel=True):
+    def _run_ffmpeg(self, args: list, hwaccel=True, background=False):
         """Run ffmpeg with the prefix and args, and return its exit code"""
         command = self._ffmpeg_prefix(hwaccel) + args
         self.logger.debug(" ".join(command))
-        process = subprocess.Popen(command)
+        # a background encode reads no keys: a stray q in the console would end it early with exit code 0.
+        # on windows it gets its own process group, which ctrl+c skips: stop_encodes ends it after setting
+        # stopping, so it is never retried as a qsv failure. elsewhere it stays in the shell's job, so closing
+        # the terminal still ends it; ctrl+c reaches it there too, but wakes python's wait well before ffmpeg exits
+        extra = {"stdin": subprocess.DEVNULL, "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0}
+        process = subprocess.Popen(command, **(extra if background else {}))
+        if background:
+            self.encode_processes.add(process)
+            if self.stopping.is_set():  # stop_encodes ran before the add
+                process.kill()
         log_subprocess_output("FFMPEG-STDOUT", process.stdout)
         log_subprocess_output("FFMPEG-STDERR", process.stderr)
         ret_code = process.wait()
-        if ret_code != 0 and hwaccel and self.use_h265 and self.use_qsv:
+        if background:
+            self.encode_processes.discard(process)
+        if ret_code != 0 and hwaccel and self.use_h265 and self.use_qsv and not (background and self.stopping.is_set()):
             # unlike cuda, qsv decoding has no software fallback, and it can't decode every source
             # (h264 4:4:4, 4:2:2 and 10-bit fail on iris xe)
             self.logger.warning("      > FFmpeg failed with Quick Sync decoding, retrying with software decoding")
-            return self._run_ffmpeg(args, hwaccel=False)
+            return self._run_ffmpeg(args, hwaccel=False, background=background)
         return ret_code
 
     def _ffmpeg_prefix(self, hwaccel=True):
@@ -1945,16 +2012,42 @@ class Udemy:
             FFMPEG_COMMENT,
             str(tmp_path),
         ]
-        self.logger.info("      > Encoding to H.265, this might take a minute...")
-        ret_code = self._run_ffmpeg(command)
+        self.logger.info(f"      > Encoding '{path.name}' to H.265, this might take a minute...")
+        ret_code = self._run_ffmpeg(command, background=True)
         if ret_code != 0:
             # the unencoded download is kept, so the lecture still counts as downloaded
             self.logger.error(f"      > Encoding returned non-zero return code {ret_code}, keeping the original")
             tmp_path.unlink(missing_ok=True)
             return False
         os.replace(tmp_path, path)
-        self.logger.info("      > Encoding complete")
+        self.logger.info(f"      > Encoding '{path.name}' complete")
         return True
+
+    def queue_encode(self, path: Path):
+        """Encode a file to h265 on a background worker, so the next lecture can download meanwhile"""
+        # resolve now: handle_segments changes the working directory of the whole process
+        path = Path(path).resolve()
+
+        def encode():
+            try:
+                ok = self.encode_h265(path)
+            except Exception:
+                self.logger.exception(f"      > Encoding '{path.name}' failed")
+                ok = False
+            if not ok:
+                # the h264 download is kept, and the next run encodes it again
+                self.summary["failed"].append(f"{path.name} (H.265 encode)")
+
+        self.encodes.append(self.encoder.submit(encode))
+
+    def video_codec(self, path: Path):
+        """Codec name of the first video stream of a file, None if ffprobe finds none"""
+        command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(path)]
+        try:
+            # utf-8: an error message holds the path, which the windows locale codec can fail to decode
+            return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace").stdout.strip() or None
+        except OSError:  # ffprobe missing: leave the file as it is
+            return None
 
     def mux_process(
         self,
@@ -1974,10 +2067,8 @@ class Udemy:
         # audio_filepath is None for silent lectures that only have a video track
         if audio_filepath is not None:
             command += [*decryption_arg(audio_key), "-i", str(audio_filepath)]
-        if self.use_h265:
-            command += [*self._h265_args(), "-c:a", "copy"]
-        else:
-            command += ["-c", "copy"]
+        # with use_h265 the muxed file is queued for encoding afterwards, see process_lecture
+        command += ["-c", "copy"]
         command += [
             "-fflags",
             "+bitexact",
@@ -1991,7 +2082,7 @@ class Udemy:
             str(output_path),
         ]
 
-        ret_code = self._run_ffmpeg(command)
+        ret_code = self._run_ffmpeg(command, hwaccel=False)
         if ret_code != 0:
             raise Exception("Muxing returned a non-zero exit code")
 
