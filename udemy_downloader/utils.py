@@ -4,6 +4,7 @@ import os
 import re
 import struct
 import subprocess
+import uuid
 from typing import IO
 
 import demoji
@@ -32,19 +33,8 @@ def _read_box_header(data: bytes, offset: int):
     return box_type, header_size, size
 
 
-def extract_pssh(mp4_file):
-    """
-    Parameters
-    ----------
-    mp4_file : str
-        MP4 file with a PSSH header
-
-
-    Returns
-    -------
-    PSSH, or None if the moov box has no Widevine PSSH box
-
-    """
+def _read_moov(mp4_file):
+    """Return the contents of the moov box (without its header), or None if the file has no moov box"""
     if not os.path.exists(mp4_file):
         raise Exception("File does not exist")
 
@@ -58,12 +48,29 @@ def extract_pssh(mp4_file):
             box_type, header_size, box_size = box
             if box_type == b"moov":
                 f.seek(header_size - len(header), os.SEEK_CUR)
-                moov = f.read(box_size - header_size)
-                break
+                return f.read(box_size - header_size)
             if struct.unpack_from(">I", header)[0] == 0:
                 # a size of 0 means the box runs to the end of the file
                 return None
             f.seek(box_size - len(header), os.SEEK_CUR)
+
+
+def extract_pssh(mp4_file):
+    """
+    Parameters
+    ----------
+    mp4_file : str
+        MP4 file with a PSSH header
+
+
+    Returns
+    -------
+    PSSH, or None if the moov box has no Widevine PSSH box
+
+    """
+    moov = _read_moov(mp4_file)
+    if moov is None:
+        return None
 
     offset = 0
     while (box := _read_box_header(moov, offset)) is not None:
@@ -76,6 +83,48 @@ def extract_pssh(mp4_file):
 
     # No Widevine PSSH box found
     return None
+
+
+# boxes on the path moov/trak/mdia/minf/stbl/stsd/<sample entry>/sinf/schi/tenc that only hold other boxes
+_KID_CONTAINERS = {b"trak", b"mdia", b"minf", b"stbl", b"sinf", b"schi"}
+# bytes between the header of an encrypted sample entry and its child boxes
+_SAMPLE_ENTRY_SIZES = {b"encv": 78, b"enca": 28}
+
+
+def _find_tenc_kid(data: bytes, start: int, end: int):
+    for box_type, offset, header_size, box_size in _iter_child_boxes(data, start, end):
+        body = offset + header_size
+        box_end = offset + box_size
+        if box_type == b"tenc":
+            # tenc layout: 4 bytes version/flags, 4 bytes of defaults, then the 16 byte default KID
+            kid = data[body + 8 : body + 24]
+            return uuid.UUID(bytes=kid) if len(kid) == 16 and any(kid) else None
+        if box_type in _KID_CONTAINERS:
+            child_start = body
+        elif box_type == b"stsd":
+            # 4 bytes version/flags and a 4 byte entry count come before the sample entries
+            child_start = body + 8
+        elif box_type in _SAMPLE_ENTRY_SIZES:
+            child_start = body + _SAMPLE_ENTRY_SIZES[box_type]
+        else:
+            continue
+        kid = _find_tenc_kid(data, child_start, box_end)
+        if kid is not None:
+            return kid
+    return None
+
+
+def extract_kid(mp4_file):
+    """
+    Return the default KID of the first encrypted track in an mp4 file as a UUID, read from its tenc box.
+
+    Each track says which key it is encrypted with here, so this is the KID to use when the audio and video tracks
+    of a lecture are encrypted with different keys. Returns None if the file has no tenc box.
+    """
+    moov = _read_moov(mp4_file)
+    if moov is None:
+        return None
+    return _find_tenc_kid(moov, 0, len(moov))
 
 
 def _iter_child_boxes(data: bytes, start: int, end: int):

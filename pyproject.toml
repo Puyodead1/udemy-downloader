@@ -18,7 +18,7 @@ pathvalidate = "^3.3.1"
 coloredlogs = "^15.0.1"
 browser-cookie3 = "^0.20.1"
 demoji = "^1.1.0"
-pywidevine = "^1.9.0"
+pywidevine = {git = "https://github.com/Puyodead1/pywidevine.git", rev = "master"}
 curl-cffi = "^0.17.0"
 
 

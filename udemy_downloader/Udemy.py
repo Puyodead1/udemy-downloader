@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
@@ -25,6 +26,7 @@ from curl_cffi import requests
 from pathvalidate import sanitize_filename
 from pywidevine.cdm import Cdm
 from pywidevine.device import Device
+from pywidevine.pssh import PSSH
 
 from udemy_downloader.constants import (
     COLLECTION_URL,
@@ -57,6 +59,7 @@ from udemy_downloader.utils import (
     log_subprocess_output,
     extract_role_play,
     parse_chapter_filter,
+    extract_kid,
     extract_pssh,
     fix_empty_saiz,
 )
@@ -1708,81 +1711,16 @@ class Udemy:
             os.chdir(self.home_dir)
             return False
 
-        pssh = extract_pssh(video_filepath_enc)
-        if pssh is None or not pssh.key_ids:
-            self.logger.error("No Widevine PSSH found in the video track, skipping!")
-            os.chdir(self.home_dir)
-            return False
-        kid = pssh.key_ids[0]
-
-        self.logger.debug(f"KID is: {kid.hex}")
-        self.logger.debug(f"PSSH is: {pssh}")
-
-        key = None
-
-        if kid is not None:
-            try:
-                key = self.keys[kid.hex.replace("-", "")]
-            except KeyError:
-                pass
-
-        if not key and not self.device:
-            self.logger.error(
-                "No key found and no device is available to make a license request, skipping!"
-            )
-            os.chdir(self.home_dir)
-            return False
-
-        if not key:
-            # request a media license token
-            lecture_url = LECTURE_URL.format(
-                portal_name=self.portal_name,
-                course_id=self.course_id,
-                lecture_id=lecture_id,
-                rand=random.random(),
-            )
-            self.logger.debug("Requesting a media license token...")
-            try:
-                r = self.session._get(lecture_url)
-                r.raise_for_status()
-                media_license_token = r.json()["asset"]["media_license_token"]
-            except Exception as e:
-                self.logger.error(f"Failed to get media license token: {e}")
-                os.chdir(self.home_dir)
-                return False
-
-            # try to make a license request
-            license_url = LICENSE_URL.format(
-                portal_name=self.portal_name, auth_token=media_license_token
-            )
-            session_id = self.cdm.open()
-            try:
-                challenge = self.cdm.get_license_challenge(
-                    session_id, pssh, "STREAMING", False
-                )
-                self.logger.debug(f"Making license request to {license_url}")
-                r = self.session._post(license_url, challenge)
-                self.cdm.parse_license(session_id, r.content)
-                keys = self.cdm.get_keys(session_id, "CONTENT")
-                # find key that matches kid
-                key = next((k.key.hex() for k in keys if k.kid == kid), None)
-            except Exception as e:
-                self.logger.error(f"Failed to get license: {e}")
-            finally:
-                self.cdm.close(session_id)
-
-            if not key:
-                self.logger.error("Failed to get decryption key, skipping!")
-                os.chdir(self.home_dir)
-                return False
-
-            self.keys[kid.hex.replace("-", "")] = key
-            self.save_keys()
-
-            self.logger.debug(f"Got decryption key: {key}")
-
         # silent lectures only have a video format (#303), otherwise the format id is "<video>,<audio>"
         has_audio = "," in format_id
+
+        tracks = {"video": video_filepath_enc}
+        if has_audio:
+            tracks["audio"] = audio_filepath_enc
+        track_keys = self.get_track_keys(lecture_id, tracks)
+        if track_keys is None:
+            os.chdir(self.home_dir)
+            return False
 
         try:
             if has_audio:
@@ -1798,7 +1736,8 @@ class Udemy:
                 audio_filepath_enc if has_audio else None,
                 video_title,
                 temp_output_path,
-                key,
+                track_keys["video"],
+                track_keys.get("audio"),
             )
             self.logger.debug("> Merging complete, moving final file into place...")
             # replace instead of rename: a stale file from a previous run (for
@@ -1821,6 +1760,92 @@ class Udemy:
                     os.unlink(url[7:])
                 except:
                     pass
+
+    def get_track_keys(self, lecture_id: str, tracks: dict[str, str]) -> Union[dict[str, str], None]:
+        """
+        Find the decryption key of each encrypted track, requesting licenses for keys that aren't in the key store.
+
+        The audio and video tracks of a lecture can be encrypted with different keys, so each track's KID is read
+        from the track itself and gets its own key. Returns {track name: key}, or None if a key couldn't be found.
+        """
+        kids: dict[str, str] = {}
+        # the widevine psshs found in the tracks, by their serialized form so a pssh shared by tracks is used once
+        psshs: dict[str, PSSH] = {}
+        for name, path in tracks.items():
+            pssh = extract_pssh(path)
+            if pssh is not None:
+                psshs.setdefault(pssh.dumps(), pssh)
+            # the tenc box names the key this track uses, the pssh may list several or none
+            kid = extract_kid(path) or (pssh.key_ids[0] if pssh is not None and pssh.key_ids else None)
+            if kid is None:
+                self.logger.error(f"No KID found in the {name} track, skipping!")
+                return None
+            kids[name] = kid.hex
+            self.logger.debug(f"{name.capitalize()} KID is: {kid.hex}")
+            self.logger.debug(f"{name.capitalize()} PSSH is: {pssh}")
+
+        missing = {kid for kid in kids.values() if kid not in self.keys}
+        for kid in missing:
+            self.logger.warning(f"Key for KID {kid} not found in local key store, will attempt to request a license")
+
+        if missing and not self.device:
+            self.logger.error("No key found and no device is available to make a license request, skipping!")
+            return None
+        # a kid that no pssh in the tracks lists (like an audio track without a pssh of its own)
+        # gets a pssh made from the kid, which the license server accepts like the one from the file
+        listed = {k.hex for pssh in psshs.values() for k in pssh.key_ids}
+        unlisted = [PSSH.new(system_id=PSSH.SystemId.Widevine, key_ids=[uuid.UUID(hex=kid)]) for kid in missing - listed]
+
+        got_keys = False
+        for pssh in [*psshs.values(), *unlisted]:
+            if not missing:
+                break
+            # skip a pssh that only lists keys we already have
+            if pssh.key_ids and not missing & {k.hex for k in pssh.key_ids}:
+                continue
+            try:
+                license_keys = self._request_license_keys(lecture_id, pssh)
+            except Exception as e:
+                self.logger.error(f"Failed to get license: {e}")
+                continue
+            # keep every content key in the license, it may hold the keys of other tracks too
+            self.keys.update(license_keys)
+            got_keys = got_keys or bool(license_keys)
+            missing -= license_keys.keys()
+            self.logger.debug(f"Got decryption keys: {license_keys}")
+
+        if got_keys:
+            self.save_keys()
+        if missing:
+            self.logger.error(f"Failed to get decryption key for KID(s) {', '.join(sorted(missing))}, skipping!")
+            return None
+
+        return {name: self.keys[kid] for name, kid in kids.items()}
+
+    def _request_license_keys(self, lecture_id: str, pssh: PSSH) -> dict[str, str]:
+        """Make a license request for a pssh and return the content keys it holds as {kid hex: key hex}"""
+        # each license request gets a fresh media license token
+        lecture_url = LECTURE_URL.format(
+            portal_name=self.portal_name,
+            course_id=self.course_id,
+            lecture_id=lecture_id,
+            rand=random.random(),
+        )
+        self.logger.debug("Requesting a media license token...")
+        r = self.session._get(lecture_url)
+        r.raise_for_status()
+        media_license_token = r.json()["asset"]["media_license_token"]
+
+        license_url = LICENSE_URL.format(portal_name=self.portal_name, auth_token=media_license_token)
+        session_id = self.cdm.open()
+        try:
+            challenge = self.cdm.get_license_challenge(session_id, pssh, "STREAMING", False)
+            self.logger.debug(f"Making license request to {license_url}")
+            r = self.session._post(license_url, challenge)
+            self.cdm.parse_license(session_id, r.content)
+            return {k.kid.hex: k.key.hex() for k in self.cdm.get_keys(session_id, "CONTENT")}
+        finally:
+            self.cdm.close(session_id)
 
     def _run_ffmpeg(self, args: list, hwaccel=True):
         """Run ffmpeg with the prefix and args, and return its exit code"""
@@ -1910,15 +1935,18 @@ class Udemy:
         audio_filepath: Union[str, None],
         video_title: str,
         output_path: str,
-        key: Union[str | None] = None,
+        video_key: Union[str, None] = None,
+        audio_key: Union[str, None] = None,
     ):
-        decryption_arg = ["-decryption_key", key] if key is not None else []
+        def decryption_arg(key):
+            # -decryption_key is an input option, so each track is decrypted with its own key
+            return ["-decryption_key", key] if key is not None else []
 
         # build an argument list instead of a shell string so titles can't inject commands
-        command = ["-y", *decryption_arg, "-i", str(video_filepath)]
+        command = ["-y", *decryption_arg(video_key), "-i", str(video_filepath)]
         # audio_filepath is None for silent lectures that only have a video track
         if audio_filepath is not None:
-            command += [*decryption_arg, "-i", str(audio_filepath)]
+            command += [*decryption_arg(audio_key), "-i", str(audio_filepath)]
         if self.use_h265:
             command += [*self._h265_args(), "-c:a", "copy"]
         else:
