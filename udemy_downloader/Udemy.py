@@ -2191,6 +2191,12 @@ class Udemy:
         """Fetch role play data from api-2.0 and normalize it to the template shape."""
         if not getattr(self, "course_id", None) or not role_play_id:
             return None
+        # the endpoint is new and unverifiable here; remember a definitive 404
+        # so later role plays skip the API entirely instead of logging a 404
+        # error for every role-play lecture
+        api_state = getattr(self, "_role_play_api_state", None)
+        if api_state is False:
+            return None
         url = ROLE_PLAY_API_URL.format(
             portal_name=self.portal_name,
             course_id=self.course_id,
@@ -2205,6 +2211,8 @@ class Udemy:
             self.logger.debug(
                 f"  > Role play API returned {response.status_code}"
             )
+            if response.status_code == 404:
+                self._role_play_api_state = False
             return None
         try:
             data = response.json()
@@ -2244,6 +2252,7 @@ class Udemy:
             or normalized["aiCharacter"]["name"]
         ):
             return None
+        self._role_play_api_state = True
         return normalized
 
     def load_keys(self):
