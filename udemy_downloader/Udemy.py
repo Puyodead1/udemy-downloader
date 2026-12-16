@@ -1075,6 +1075,7 @@ class Udemy:
             if isinstance(supp_assets, list) and len(supp_assets) > 0:
                 retVal.extend(self._extract_supplementary_assets(supp_assets, index))
 
+
         if asset != None:
             stream_urls = asset.get("stream_urls")
             if stream_urls != None:
@@ -1340,94 +1341,15 @@ class Udemy:
                     )
 
                     for asset in assets:
-                        asset_type = asset.get("type")
-                        file_path = asset.get("filename")
-                        download_url = asset.get("download_url")
-
-                        if asset_type == "article":
-                            body = asset.get("body")
-                            # stip the 03d prefix
-                            lecture_path = os.path.join(
-                                chapter_dir,
-                                "{}.html".format(sanitize_filename(lecture_title)),
+                        try:
+                            self._process_asset(asset, lecture_title, chapter_dir)
+                        except Exception:
+                            self.logger.exception(
+                                f"    > Error processing asset '{asset.get('filename')}'"
                             )
-                            try:
-                                template_path = Path(
-                                    os.path.dirname(__file__),
-                                    "templates",
-                                    "article_template.html",
-                                )
-                                with open(template_path, "r") as f:
-                                    content = f.read()
-                                    content = content.replace(
-                                        "__title_placeholder__", lecture_title[4:]
-                                    )
-                                    content = content.replace(
-                                        "__data_placeholder__", body
-                                    )
-                                    with open(
-                                        lecture_path, encoding="utf8", mode="w"
-                                    ) as f:
-                                        f.write(content)
-                            except Exception as e:
-                                self.logger.error(f"    > Failed to write html file: {e}")
-                                continue
-                        elif asset_type == "video":
-                            self.logger.warning(
-                                "If you're seeing this message, that means that you reached a secret area that I haven't finished! jk I haven't implemented handling for this asset type, please report this at https://github.com/Puyodead1/udemy-downloader/issues so I can add it. When reporting, please provide the following information: "
+                            self.summary["failed"].append(
+                                f"{lecture_title} (asset: {asset.get('filename')})"
                             )
-                            self.logger.warning("AssetType: Video; AssetData: %s", asset)
-                        elif (
-                            asset_type == "audio"
-                            or asset_type == "e-book"
-                            or asset_type == "file"
-                            or asset_type == "presentation"
-                            or asset_type == "ebook"
-                            or asset_type == "source_code"
-                        ):
-                            try:
-                                ret_code = download_aria(
-                                    download_url, chapter_dir, file_path
-                                )
-                                self.logger.debug(
-                                    f"      > Download return code: {ret_code}"
-                                )
-                            except Exception:
-                                self.logger.exception("> Error downloading asset")
-                                self.summary["failed"].append(
-                                    f"{lecture_title} (asset: {file_path})"
-                                )
-                        elif asset_type == "external_link":
-                            # write the external link to a shortcut file
-                            file_path = chapter_dir / f"{file_path}.url"
-
-                            with file_path.open(mode="w") as f:
-                                f.write("[InternetShortcut]\n")
-                                f.write(f"URL={download_url}")
-
-                            # save all the external links to a single file
-                            savedirs, name = os.path.split(
-                                os.path.join(chapter_dir, file_path)
-                            )
-                            file_path = "external-links.txt"
-                            file_path = Path(savedirs, file_path)
-                            file_data = []
-                            if file_path.is_file():
-                                file_data = [
-                                    i.strip().lower()
-                                    for i in open(
-                                        file_path, encoding="utf-8", errors="ignore"
-                                    )
-                                    if i
-                                ]
-
-                            content = "\n{}\n{}\n".format(name, download_url)
-                            if name.lower() not in file_data:
-                                with file_path.open(
-                                    mode="a", encoding="utf-8", errors="ignore"
-                                ) as f:
-                                    f.write(content)
-
 
         # playlist/manifest caches are only needed during this run
         temp_path = self.home_dir / "temp"
@@ -1441,6 +1363,95 @@ class Udemy:
                 )
 
         self.log_summary()
+
+    def _process_asset(self, asset, lecture_title: str, chapter_dir: Path):
+        asset_type = asset.get("type")
+        file_path = asset.get("filename")
+        download_url = asset.get("download_url")
+
+        if asset_type == "article":
+            body = asset.get("body")
+            # stip the 03d prefix
+            lecture_path = os.path.join(
+                chapter_dir,
+                "{}.html".format(sanitize_filename(lecture_title)),
+            )
+            try:
+                template_path = Path(
+                    os.path.dirname(__file__),
+                    "templates",
+                    "article_template.html",
+                )
+                with open(template_path, "r") as f:
+                    content = f.read()
+                    content = content.replace(
+                        "__title_placeholder__", lecture_title[4:]
+                    )
+                    content = content.replace(
+                        "__data_placeholder__", body
+                    )
+                    with open(
+                        lecture_path, encoding="utf8", mode="w"
+                    ) as f:
+                        f.write(content)
+            except Exception as e:
+                self.logger.error(f"    > Failed to write html file: {e}")
+                return
+        elif asset_type == "video":
+            self.logger.warning(
+                "If you're seeing this message, that means that you reached a secret area that I haven't finished! jk I haven't implemented handling for this asset type, please report this at https://github.com/Puyodead1/udemy-downloader/issues so I can add it. When reporting, please provide the following information: "
+            )
+            self.logger.warning("AssetType: Video; AssetData: %s", asset)
+        elif (
+            asset_type == "audio"
+            or asset_type == "e-book"
+            or asset_type == "file"
+            or asset_type == "presentation"
+            or asset_type == "ebook"
+            or asset_type == "source_code"
+        ):
+            try:
+                ret_code = download_aria(
+                    download_url, chapter_dir, file_path
+                )
+                self.logger.debug(
+                    f"      > Download return code: {ret_code}"
+                )
+            except Exception:
+                self.logger.exception("> Error downloading asset")
+                self.summary["failed"].append(
+                    f"{lecture_title} (asset: {file_path})"
+                )
+        elif asset_type == "external_link":
+            # write the external link to a shortcut file
+            file_path = chapter_dir / f"{file_path}.url"
+
+            with file_path.open(mode="w") as f:
+                f.write("[InternetShortcut]\n")
+                f.write(f"URL={download_url}")
+
+            # save all the external links to a single file
+            savedirs, name = os.path.split(
+                os.path.join(chapter_dir, file_path)
+            )
+            file_path = "external-links.txt"
+            file_path = Path(savedirs, file_path)
+            file_data = []
+            if file_path.is_file():
+                file_data = [
+                    i.strip().lower()
+                    for i in open(
+                        file_path, encoding="utf-8", errors="ignore"
+                    )
+                    if i
+                ]
+
+            content = "\n{}\n{}\n".format(name, download_url)
+            if name.lower() not in file_data:
+                with file_path.open(
+                    mode="a", encoding="utf-8", errors="ignore"
+                ) as f:
+                    f.write(content)
 
     def log_summary(self):
         failed = self.summary["failed"]
