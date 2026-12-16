@@ -133,6 +133,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        mkv: bool = False,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -191,6 +192,8 @@ class Udemy:
         self.assume_yes = assume_yes
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
+        self.mkv = mkv
+        self.vid_ext = ".mkv" if mkv else ".mp4"
         self.device = None
 
         # Process the chapter filter
@@ -1253,7 +1256,9 @@ class Udemy:
                 parsed_lecture = self._parse_lecture(lecture)
 
                 lecture_extension = parsed_lecture.get("extension")
-                extension = "mp4"  # video lectures dont have an extension property, so we assume its mp4
+                # video lectures don't have an extension property, so use the
+                # configured container
+                extension = self.vid_ext.lstrip(".")
                 if lecture_extension != None:
                     # if the lecture extension property isnt none, set the extension to the lecture extension
                     extension = lecture_extension
@@ -1635,8 +1640,8 @@ class Udemy:
                         url = source.get("download_url")
                         source_type = source.get("type")
                         if source_type == "hls":
-                            temp_filepath = str(lecture_path).replace(
-                                ".mp4", ".%(ext)s"
+                            temp_filepath = (
+                                str(lecture_path).rsplit(".", 1)[0] + ".%(ext)s"
                             )
                             cmd = [
                                 "yt-dlp",
@@ -1646,6 +1651,7 @@ class Udemy:
                                 f"{self.concurrent_downloads}",
                                 # fail instead of silently leaving a gap when a fragment can't be downloaded
                                 "--abort-on-unavailable-fragments",
+                                *(["--remux-video", "mkv"] if self.mkv else []),
                                 "-o",
                                 f"{temp_filepath}",
                                 f"{url}",
@@ -1664,12 +1670,33 @@ class Udemy:
                             )
                             return False
                         else:
+                            # with --mkv, download to a temporary name, so a
+                            # failed or interrupted remux/encode can't leave an
+                            # mp4 at the final .mkv path
+                            download_path = (
+                                chapter_dir / f"{lecture_id}.mp4"
+                                if self.mkv
+                                else lecture_path
+                            )
                             ret_code = download_aria(
-                                url, chapter_dir, lecture_path.name
+                                url, chapter_dir, download_path.name
                             )
                             self.logger.debug(
                                 f"      > Download return code: {ret_code}"
                             )
+                            if self.mkv:
+                                if self.use_h265:
+                                    # one ffmpeg pass straight to Matroska; a
+                                    # separate remux first would be redundant.
+                                    # A failed encode returns False so the
+                                    # lecture is retried on the next run
+                                    return self.encode_h265(
+                                        download_path, lecture_path
+                                    )
+                                self._remux_to_mkv(
+                                    download_path, lecture_path
+                                )
+                                return True
                             if self.use_h265:
                                 self.encode_h265(lecture_path)
                             return True
@@ -1684,6 +1711,35 @@ class Udemy:
             else:
                 self.logger.error("      > Missing sources for lecture %s", lecture.get("lecture_title"))
                 return False
+
+    def _remux_to_mkv(self, path: Path, output_path: Path):
+        """Remux a downloaded file into Matroska without re-encoding."""
+        path = Path(path)
+        output_path = Path(output_path)
+        temp_path = path.with_name(path.stem + ".remux.mkv")
+        command = [
+            "-y",
+            "-i",
+            str(path),
+            # every video and audio track; Matroska cannot hold mov_text or
+            # data streams
+            "-map",
+            "0:v",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+            str(temp_path),
+        ]
+        self.logger.info("      > Remuxing to MKV...")
+        # a stream copy never needs GPU decoding, so skip the hwaccel prefix
+        if self._run_ffmpeg(command, hwaccel=False) != 0:
+            temp_path.unlink(missing_ok=True)
+            raise Exception("Remuxing to MKV returned a non-zero exit code")
+        os.replace(temp_path, output_path)
+        path.unlink()
 
     @_restore_cwd
     def handle_segments(
@@ -1704,7 +1760,7 @@ class Udemy:
 
         video_filepath_enc = lecture_id + ".encrypted.mp4"
         audio_filepath_enc = lecture_id + ".encrypted.m4a"
-        temp_output_path = chapter_dir / (lecture_id + ".mp4")
+        temp_output_path = chapter_dir / (lecture_id + self.vid_ext)
 
         self.logger.info("> Downloading Lecture Tracks...")
         args = [
@@ -1899,7 +1955,7 @@ class Udemy:
             command += ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
         return command
 
-    def _h265_args(self):
+    def _h265_args(self, output_path=None):
         """ffmpeg video encoder arguments for h265 with libx265 or hevc_nvenc"""
         if self.use_nvenc:
             # nvenc has no crf, its equivalent is constant quality (-cq) in vbr mode with no bitrate cap
@@ -1926,21 +1982,26 @@ class Udemy:
             ]
         else:
             encoder = ["-c:v", "libx265", "-crf", str(self.h265_crf), "-preset", self.h265_preset]
-        # hvc1 lets apple players (quicktime, safari) play the file
-        return [*encoder, "-tag:v", "hvc1"]
+        # hvc1 lets apple players (quicktime, safari) play the file; the tag
+        # is only valid in mp4, not in matroska
+        if output_path is None or not str(output_path).lower().endswith(".mkv"):
+            encoder += ["-tag:v", "hvc1"]
+        return encoder
 
-    def encode_h265(self, path: Path):
-        """Re-encode a downloaded video to h265 in place, keeping the original if encoding fails"""
-        tmp_path = path.with_name(path.name + ".tmp")
+    def encode_h265(self, path: Path, output_path: Union[Path, None] = None):
+        """Re-encode a downloaded video to h265 in place (or to output_path),
+        keeping the source file if encoding fails"""
+        target = Path(output_path) if output_path is not None else path
+        tmp_path = target.with_name(target.name + ".tmp")
         command = [
             "-y",
             "-i",
             str(path),
-            *self._h265_args(),
+            *self._h265_args(target),
             "-c:a",
             "copy",
             "-f",
-            "mp4",
+            "matroska" if target.suffix.lower() == ".mkv" else "mp4",
             "-metadata",
             FFMPEG_COMMENT,
             str(tmp_path),
@@ -1948,11 +2009,13 @@ class Udemy:
         self.logger.info("      > Encoding to H.265, this might take a minute...")
         ret_code = self._run_ffmpeg(command)
         if ret_code != 0:
-            # the unencoded download is kept, so the lecture still counts as downloaded
+            # the source file is kept, so the lecture can be retried
             self.logger.error(f"      > Encoding returned non-zero return code {ret_code}, keeping the original")
             tmp_path.unlink(missing_ok=True)
             return False
-        os.replace(tmp_path, path)
+        os.replace(tmp_path, target)
+        if output_path is not None and path != target:
+            path.unlink()
         self.logger.info("      > Encoding complete")
         return True
 
@@ -1975,7 +2038,7 @@ class Udemy:
         if audio_filepath is not None:
             command += [*decryption_arg(audio_key), "-i", str(audio_filepath)]
         if self.use_h265:
-            command += [*self._h265_args(), "-c:a", "copy"]
+            command += [*self._h265_args(output_path), "-c:a", "copy"]
         else:
             command += ["-c", "copy"]
         command += [
@@ -2201,11 +2264,25 @@ class Udemy:
                     return
                 download_url = files[0].get("file")
 
-            if (chapter_dir / filename).is_file():
-                self.logger.info(f"    > Practice asset '{filename}' already downloaded")
+            source_path = chapter_dir / filename
+            target_path = source_path
+            if self.mkv and filename.lower().endswith(".mp4"):
+                target_path = source_path.with_name(source_path.stem + ".mkv")
+
+            if target_path.is_file():
+                self.logger.info(
+                    f"    > Practice asset '{target_path.name}' already downloaded"
+                )
+                return
+            if target_path != source_path and source_path.is_file():
+                # a previous run downloaded the mp4 but the remux was
+                # interrupted; remux it instead of re-downloading
+                self._remux_to_mkv(source_path, target_path)
                 return
             ret_code = download_aria(download_url, chapter_dir, filename)
             self.logger.debug(f"      > Download return code: {ret_code}")
+            if target_path != source_path:
+                self._remux_to_mkv(source_path, target_path)
         except Exception:
             self.logger.exception("    > Error downloading practice asset")
             self.summary["failed"].append(
