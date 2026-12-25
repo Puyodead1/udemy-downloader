@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y \
     aria2 \
     unzip \
     xz-utils \
+	git \
     && rm -rf /var/lib/apt/lists/*
 
 # Install FFmpeg from johnvansickle's builds (always latest stable version)
