@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Iterable
 from http.cookiejar import CookieJar, MozillaCookieJar
 from pathlib import Path
 from typing import Union
@@ -551,6 +552,174 @@ class Udemy:
                     }
                 )
         return _temp
+
+    @staticmethod
+    def _asset_filename_key(
+        name: str, *, case_insensitive: bool | None = None
+    ) -> str:
+        if case_insensitive is None:
+            if sys.platform == "win32":
+                return os.path.normcase(name)
+            if sys.platform == "darwin":
+                return name.lower()
+            return name
+        if case_insensitive:
+            return os.path.normcase(name) if sys.platform == "win32" else name.lower()
+        return name
+
+    @staticmethod
+    def _append_filename_suffix(
+        filename: str,
+        counter: int,
+        *,
+        preserve_ext: bool = True,
+        max_bytes: int | None = 255,
+    ) -> str:
+        if preserve_ext:
+            stem, ext = os.path.splitext(filename)
+            if not (ext and stem.strip() and not re.fullmatch(r"\d+ ", stem)):
+                stem, ext = filename, ""
+        else:
+            stem, ext = filename, ""
+
+        suffix = f"_{counter}{ext}"
+        candidate = f"{stem}{suffix}"
+        if (
+            max_bytes is not None
+            and len(filename.encode("utf-8")) <= max_bytes
+            and len(candidate.encode("utf-8")) > max_bytes
+        ):
+            budget = max_bytes - len(suffix.encode("utf-8"))
+            if budget > 0:
+                trimmed = stem.encode("utf-8")[:budget].decode(
+                    "utf-8", errors="ignore"
+                )
+                return f"{trimmed}{suffix}"
+            plain_suffix = f"_{counter}"
+            plain_budget = max_bytes - len(plain_suffix.encode("utf-8"))
+            if plain_budget > 0:
+                trimmed = filename.encode("utf-8")[:plain_budget].decode(
+                    "utf-8", errors="ignore"
+                )
+                return f"{trimmed}{plain_suffix}"
+        return candidate
+
+    @classmethod
+    def _disambiguate_filenames(
+        cls,
+        filenames: list[str],
+        *,
+        reserved_names: Iterable[str] = (),
+        pre_reserved_names: Iterable[str] = (),
+        case_insensitive: bool | None = None,
+    ) -> list[str]:
+        result = list(filenames)
+        reserved: set[str] = set()
+        duplicate_indices: list[int] = []
+
+        for name in pre_reserved_names:
+            if name:
+                reserved.add(
+                    cls._asset_filename_key(name, case_insensitive=case_insensitive)
+                )
+
+        for idx, name in enumerate(filenames):
+            key = cls._asset_filename_key(name, case_insensitive=case_insensitive)
+            if key in reserved:
+                duplicate_indices.append(idx)
+            else:
+                reserved.add(key)
+
+        for name in reserved_names:
+            if name:
+                reserved.add(
+                    cls._asset_filename_key(name, case_insensitive=case_insensitive)
+                )
+
+        for idx in duplicate_indices:
+            name = filenames[idx]
+            counter = 1
+            while True:
+                candidate = cls._append_filename_suffix(
+                    name, counter, preserve_ext=True
+                )
+                candidate_key = cls._asset_filename_key(
+                    candidate, case_insensitive=case_insensitive
+                )
+                if candidate_key not in reserved:
+                    result[idx] = candidate
+                    reserved.add(candidate_key)
+                    break
+                counter += 1
+
+        return result
+
+    @classmethod
+    def _disambiguate_asset_filenames(
+        cls,
+        assets: list[dict],
+        *,
+        reserved_names: Iterable[str] = (),
+        case_insensitive: bool | None = None,
+    ) -> list[dict]:
+        reserved: set[str] = set()
+        duplicate_indices: list[int] = []
+
+        for idx, asset in enumerate(assets):
+            filename = asset.get("filename")
+            if not isinstance(filename, str) or not filename:
+                continue
+            is_external_link = asset.get("type") == "external_link"
+            disk_name = f"{filename}.url" if is_external_link else filename
+            key = cls._asset_filename_key(disk_name, case_insensitive=case_insensitive)
+            if key in reserved:
+                duplicate_indices.append(idx)
+            else:
+                reserved.add(key)
+
+        for name in reserved_names:
+            if name:
+                reserved.add(
+                    cls._asset_filename_key(name, case_insensitive=case_insensitive)
+                )
+
+        for idx in duplicate_indices:
+            asset = assets[idx]
+            filename = asset["filename"]
+            is_external_link = asset.get("type") == "external_link"
+            counter = 1
+            while True:
+                candidate = cls._append_filename_suffix(
+                    filename,
+                    counter,
+                    preserve_ext=not is_external_link,
+                    max_bytes=251 if is_external_link else 255,
+                )
+                candidate_disk = (
+                    f"{candidate}.url" if is_external_link else candidate
+                )
+                candidate_key = cls._asset_filename_key(
+                    candidate_disk, case_insensitive=case_insensitive
+                )
+                if candidate_key not in reserved:
+                    asset["filename"] = candidate
+                    reserved.add(candidate_key)
+                    break
+                counter += 1
+
+        return assets
+
+    @staticmethod
+    def _practice_asset_filename(asset: dict) -> str:
+        raw_title = asset.get("title")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            raise ValueError("Practice asset is missing a valid title")
+        filename = sanitize_filename(raw_title)
+        if not filename.strip():
+            raise ValueError("Practice asset title sanitized to an empty filename")
+        if (asset.get("asset_type") or "").lower() == "video" and not filename.lower().endswith(".mp4"):
+            filename += ".mp4"
+        return filename
 
     def _extract_article(self, asset: dict, id: str):
         return [
@@ -1261,6 +1430,10 @@ class Udemy:
                 lecture_file_name = deEmojify(lecture_file_name)
                 lecture_path = chapter_dir / lecture_file_name
 
+                reserved_names: list[str] = [lecture_file_name]
+                if extension == "html":
+                    reserved_names.append(f"{sanitize_filename(lecture_title)}.html")
+
                 if not self.skip_lectures:
                     self.logger.info(
                         f"  > Processing lecture {index} of {total_lectures}"
@@ -1322,9 +1495,14 @@ class Udemy:
                         if self.lang
                         else []
                     )
+                    sanitized_title = sanitize_filename(lecture_title)
                     for subtitle in subtitles:
                         lang = subtitle.get("language")
                         if lang in requested_languages or self.lang == "all":
+                            ext = subtitle.get("extension")
+                            reserved_names.append(f"{sanitized_title}_{lang}.{ext}")
+                            if ext == "vtt":
+                                reserved_names.append(f"{sanitized_title}_{lang}.srt")
                             if not self.process_caption(
                                 subtitle, lecture_title, chapter_dir
                             ):
@@ -1338,6 +1516,11 @@ class Udemy:
                         "    > Processing {} asset(s) for lecture...".format(
                             len(assets)
                         )
+                    )
+                    if any(asset.get("type") == "article" for asset in assets):
+                        reserved_names.append(f"{sanitize_filename(lecture_title)}.html")
+                    self._disambiguate_asset_filenames(
+                        assets, reserved_names=reserved_names
                     )
 
                     for asset in assets:
@@ -2142,13 +2325,44 @@ class Udemy:
         for component in components:
             asset = component.get("asset")
             if asset and lecture_counter:
-                asset["title"] = "{0:03d} {1}".format(lecture_counter, asset.get("title"))
+                raw_title = asset.get("title")
+                if isinstance(raw_title, str) and sanitize_filename(raw_title).strip():
+                    asset["title"] = "{0:03d} {1}".format(lecture_counter, raw_title)
 
         if self.download_assets:
-            for component in components:
-                asset = component.get("asset")
-                if asset:
+            practice_assets = [c.get("asset") for c in components if c.get("asset")]
+            natural_names: list[str | None] = []
+            valid_indices: list[int] = []
+            valid_names: list[str] = []
+            for idx, asset in enumerate(practice_assets):
+                try:
+                    name = self._practice_asset_filename(asset)
+                except Exception:
+                    natural_names.append(None)
+                else:
+                    natural_names.append(name)
+                    valid_indices.append(idx)
+                    valid_names.append(name)
+            resolved_names: list[str | None] = list(natural_names)
+            for idx, resolved_name in zip(
+                valid_indices,
+                self._disambiguate_filenames(
+                    valid_names,
+                    pre_reserved_names=(lecture_path.name,),
+                ),
+            ):
+                resolved_names[idx] = resolved_name
+            for asset, natural_name, resolved_name in zip(
+                practice_assets, natural_names, resolved_names
+            ):
+                if resolved_name is None:
                     self._download_practice_asset(lecture, asset, chapter_dir)
+                    continue
+                if resolved_name != natural_name:
+                    asset["title"] = resolved_name
+                self._download_practice_asset(
+                    lecture, asset, chapter_dir, filename=resolved_name
+                )
 
         self._write_template(
             "assignment_template.html",
@@ -2163,10 +2377,13 @@ class Udemy:
             lecture_path,
         )
 
-    def _download_practice_asset(self, lecture, asset: dict, chapter_dir: Path):
+    def _download_practice_asset(
+        self, lecture, asset: dict, chapter_dir: Path, filename: str | None = None
+    ):
         asset_id = asset.get("id")
-        filename = sanitize_filename(asset.get("title"))
         try:
+            if filename is None:
+                filename = self._practice_asset_filename(asset)
             if (asset.get("asset_type") or "").lower() == "video":
                 # video assets come from the assets api instead of the practice's supplementary assets
                 url = PRACTICE_VIDEO_ASSET_URL.format(
@@ -2184,8 +2401,6 @@ class Udemy:
                     )
                     return
                 best = max(mp4_sources, key=lambda x: int(x.get("label") or 0))
-                if not filename.lower().endswith(".mp4"):
-                    filename += ".mp4"
                 download_url = best.get("src")
             else:
                 url = PRACTICE_SUPPLEMENTARY_ASSET_URL.format(
@@ -2208,6 +2423,17 @@ class Udemy:
             self.logger.debug(f"      > Download return code: {ret_code}")
         except Exception:
             self.logger.exception("    > Error downloading practice asset")
+            if filename is None:
+                try:
+                    filename = sanitize_filename(asset.get("title"))
+                except Exception:
+                    filename = ""
+                if not isinstance(filename, str) or not filename.strip():
+                    raw_title = asset.get("title")
+                    if isinstance(raw_title, str) and not raw_title.strip():
+                        filename = asset_id or "unknown"
+                    else:
+                        filename = raw_title or asset_id or "unknown"
             self.summary["failed"].append(
                 f"{lecture.get('lecture_title')} (practice asset: {filename})"
             )
